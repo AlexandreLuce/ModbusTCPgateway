@@ -1,0 +1,33 @@
+#pragma once
+// Configuration persistante (EEPROM émulée en flash)
+
+#include <Arduino.h>
+
+#define CONFIG_MAGIC   0x4D424757UL // "MBGW"
+#define CONFIG_VERSION 1
+
+enum SerialFormat : uint8_t { FMT_8N1 = 0, FMT_8E1, FMT_8O1, FMT_8N2, FMT_COUNT };
+
+struct GatewayConfig {
+  uint32_t magic;
+  uint16_t version;
+  char     ssid[33];          // SSID du réseau Wi-Fi (vide = AP seul)
+  char     password[65];      // Mot de passe Wi-Fi
+  char     adminPassword[33]; // Mot de passe de l'AP de secours et de la page web (8 car. min)
+  uint8_t  dhcp;              // 1 = DHCP, 0 = IP statique
+  uint32_t ip, gateway, subnet, dns;
+  uint32_t baud;              // Vitesse Modbus RTU
+  uint8_t  serialFormat;      // SerialFormat
+  uint32_t crc;               // Doit rester le dernier champ
+};
+
+extern GatewayConfig config;
+
+void configDefaults(GatewayConfig& c);
+bool configLoad();            // false si la flash est vide/corrompue (valeurs par défaut chargées)
+bool configSave();
+const char* serialFormatName(uint8_t fmt);
+bool isValidBaud(uint32_t baud);
+
+extern const uint32_t BAUD_RATES[];
+extern const size_t   BAUD_RATES_COUNT;

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Ajoute automatiquement la ligne "Signed-off-by" (DCO) au message de commit.
+# Activation, une fois par clone :  git config core.hooksPath .githooks
+case "$2" in merge|squash) exit 0 ;; esac
+NAME=$(git config user.name)
+EMAIL=$(git config user.email)
+[ -n "$NAME" ] && [ -n "$EMAIL" ] || exit 0
+git interpret-trailers --in-place --if-exists doNothing \
+  --trailer "Signed-off-by: $NAME <$EMAIL>" "$1"

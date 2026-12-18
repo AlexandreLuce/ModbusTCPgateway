@@ -1,0 +1,486 @@
+// Passerelle Modbus TCP -> Modbus RTU
+//
+// Côté TCP : serveur Modbus TCP propre à la passerelle (plusieurs connexions, même depuis une seule IP,
+// réponse toujours renvoyée sur la connexion d'origine, file d'attente au lieu de refuser).
+// Côté RTU : bibliothèque modbus-esp8266 (maître RTU sur SoftwareSerial).
+//
+// Une seule requête à la fois sur le bus RS485. Ordre de priorité quand le bus est libre :
+// 1. requêtes des clients TCP (dans leur ordre d'arrivée), 2. lectures demandées depuis la page,
+// 3. recherche des équipements.
+
+#include "gateway.h"
+#include "config.h"
+#include <ESP8266WiFi.h>
+#include <SoftwareSerial.h>
+#include <ModbusRTU.h>
+
+GatewayStats stats = {};
+SlaveStats   slaves[MAX_SLAVES] = {};
+BusScan      busScan = {};
+RegValue     regs[REG_SLOTS] = {};
+uint16_t     regCount = 0;
+Watch        watches[WATCH_MAX] = {};
+
+static SoftwareSerial S;
+static ModbusRTU rtu;
+
+// Exceptions Modbus utilisées par la passerelle
+static const uint8_t EXC_ACKNOWLEDGE   = 0x05;  // Diffusion transmise (aucun esclave ne répond)
+static const uint8_t EXC_BUSY          = 0x06;  // File d'attente pleine / attente trop longue
+static const uint8_t EXC_PATH          = 0x0A;  // Adresse RTU invalide ou envoi impossible
+static const uint8_t EXC_NO_RESPONSE   = 0x0B;  // L'esclave RTU n'a pas répondu
+
+// ======================= Serveur Modbus TCP =======================
+
+static WiFiServer server(TCP_PORT);
+
+struct TcpConn {
+  WiFiClient client;
+  uint16_t   gen;           // Change à chaque nouvelle connexion sur cet emplacement
+  uint16_t   rxLen;
+  uint32_t   lastActivity;
+  uint8_t    rx[7 + 253];   // En-tête MBAP + PDU en cours de réception (trame Modbus TCP maximale)
+};
+static TcpConn  conns[TCP_MAX_CLIENTS];
+static uint16_t connGen = 0;
+
+// Envoie une réponse au client ; abandonnée si la connexion a été fermée ou réutilisée entre-temps
+static void tcpSend(uint8_t slot, uint16_t gen, uint16_t tid, uint8_t unit, const uint8_t* pdu, uint8_t len) {
+  TcpConn& c = conns[slot];
+  if (c.gen != gen || !c.client.connected()) return;
+  uint8_t buf[7 + 253];
+  if (len > 253) len = 253;
+  buf[0] = tid >> 8;
+  buf[1] = tid & 0xFF;
+  buf[2] = 0;                 // Protocole Modbus
+  buf[3] = 0;
+  buf[4] = (len + 1) >> 8;    // Longueur : unit ID + PDU
+  buf[5] = (len + 1) & 0xFF;
+  buf[6] = unit;
+  memcpy(buf + 7, pdu, len);
+  c.client.write(buf, 7 + len);
+}
+
+static void tcpException(uint8_t slot, uint16_t gen, uint16_t tid, uint8_t unit, uint8_t fn, uint8_t code) {
+  const uint8_t pdu[2] = {(uint8_t)(fn | 0x80), code};
+  tcpSend(slot, gen, tid, unit, pdu, 2);
+}
+
+uint8_t tcpClientCount() {
+  uint8_t n = 0;
+  for (auto& c : conns) n += c.client.connected() ? 1 : 0;
+  return n;
+}
+
+static void tcpAccept() {
+  while (server.hasClient()) {
+    WiFiClient nc = server.accept();
+    if (!nc) return;
+    int8_t slot = -1;
+    for (uint8_t i = 0; i < TCP_MAX_CLIENTS && slot < 0; i++)
+      if (!conns[i].client.connected()) slot = i;
+    if (slot < 0) {   // Toutes les connexions sont prises : on remplace la plus longtemps inactive
+      const uint32_t now = nowMs();
+      slot = 0;
+      for (uint8_t i = 1; i < TCP_MAX_CLIENTS; i++)
+        if (now - conns[i].lastActivity > now - conns[slot].lastActivity) slot = i;
+    }
+    TcpConn& c = conns[slot];
+    c.client.stop();
+    c.client = nc;
+    c.client.setNoDelay(true);   // Réponse envoyée immédiatement (pas d'attente de Nagle)
+    // Client disparu sans fermer (coupure de courant, câble) : détecté en ~2 min, l'emplacement se libère
+    c.client.keepAlive(TCP_KEEPALIVE_S, 10, 6);
+    c.client.setTimeout(200);    // Client qui ne lit plus ses réponses : la boucle n'est pas bloquée 1 s
+    c.gen = ++connGen;
+    c.rxLen = 0;
+    c.lastActivity = nowMs();
+  }
+}
+
+// ======================= File d'attente =======================
+
+struct QueuedReq {
+  uint8_t  slot;
+  uint16_t gen;
+  uint16_t tid;
+  uint8_t  unit;
+  uint8_t  len;
+  uint32_t at;     // nowMs() d'arrivée
+  uint8_t* pdu;    // Copie de la requête (malloc)
+};
+static QueuedReq queue[QUEUE_SIZE];
+static uint8_t   qHead = 0, qCount = 0;
+
+uint8_t queueLength() { return qCount; }
+
+// Trame Modbus TCP complète reçue d'un client
+static void handleFrame(uint8_t slot, uint16_t tid, uint8_t unit, const uint8_t* pdu, uint8_t len) {
+  const uint16_t gen = conns[slot].gen;
+  if (unit > 247) {               // Aucun esclave RTU ne peut avoir cette adresse
+    tcpException(slot, gen, tid, unit, pdu[0], EXC_PATH);
+    stats.errors++;
+    return;
+  }
+  uint8_t* copy = qCount < QUEUE_SIZE ? (uint8_t*)malloc(len) : nullptr;
+  if (!copy) {                    // File pleine (ou plus de mémoire)
+    tcpException(slot, gen, tid, unit, pdu[0], EXC_BUSY);
+    stats.busy++;
+    return;
+  }
+  memcpy(copy, pdu, len);
+  queue[(qHead + qCount) % QUEUE_SIZE] = {slot, gen, tid, unit, len, nowMs(), copy};
+  qCount++;
+  if (qCount > stats.queueMax) stats.queueMax = qCount;
+}
+
+static void tcpPoll() {
+  for (uint8_t slot = 0; slot < TCP_MAX_CLIENTS; slot++) {
+    TcpConn& c = conns[slot];
+    if (!c.client.connected()) { c.rxLen = 0; continue; }
+    int avail = c.client.available();
+    while (avail > 0) {
+      int n = c.client.read(c.rx + c.rxLen, min((size_t)avail, sizeof(c.rx) - c.rxLen));
+      if (n <= 0) break;
+      c.rxLen += n;
+      avail -= n;
+      c.lastActivity = nowMs();
+      while (c.rxLen >= 7) {      // Traite toutes les trames complètes du tampon
+        const uint16_t proto = c.rx[2] << 8 | c.rx[3];
+        const uint16_t mlen  = c.rx[4] << 8 | c.rx[5];   // unit ID + PDU
+        if (proto != 0 || mlen < 2 || mlen > 254) {     // Pas du Modbus TCP : on ferme
+          c.client.stop();
+          c.rxLen = 0;
+          avail = 0;
+          stats.errors++;
+          break;
+        }
+        const uint16_t frame = 6 + mlen;
+        if (c.rxLen < frame) break;
+        handleFrame(slot, c.rx[0] << 8 | c.rx[1], c.rx[6], c.rx + 7, mlen - 1);
+        c.rxLen -= frame;
+        memmove(c.rx, c.rx + frame, c.rxLen);
+      }
+    }
+  }
+}
+
+// ======================= Équipements et registres =======================
+
+// Statistiques d'un esclave ; si absent et create = true, prend un emplacement libre (ou le plus ancien)
+static SlaveStats* slaveStats(uint8_t addr, bool create) {
+  const uint32_t now = uptimeSec();
+  SlaveStats* freeSlot = nullptr;
+  SlaveStats* oldest = nullptr;
+  for (auto& s : slaves) {
+    if (s.addr == addr) return &s;
+    if (!s.addr) { if (!freeSlot) freeSlot = &s; }
+    else if (!oldest || now - s.lastUsed > now - oldest->lastUsed) oldest = &s;
+  }
+  if (!create) return nullptr;
+  SlaveStats* s = freeSlot ? freeSlot : oldest;
+  memset(s, 0, sizeof(*s));
+  s->addr = addr;
+  s->lastUsed = now;
+  return s;
+}
+
+static inline uint32_t regKey(uint8_t slave, uint8_t fn, uint16_t addr) {
+  return (uint32_t)slave << 24 | (uint32_t)fn << 16 | addr;
+}
+
+// Position de la clé dans la table triée (ou position où l'insérer)
+static uint16_t regLowerBound(uint32_t key) {
+  uint16_t lo = 0, hi = regCount;
+  while (lo < hi) {
+    const uint16_t mid = (lo + hi) / 2;
+    if (regKey(regs[mid].slave, regs[mid].fn, regs[mid].addr) < key) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+static bool regWatched(const RegValue& r) {
+  for (const auto& w : watches)
+    if (w.slave == r.slave && w.fn == r.fn && r.addr >= w.start && r.addr < w.start + w.count) return true;
+  return false;
+}
+
+static void regPut(uint8_t slave, uint8_t fn, uint16_t addr, uint16_t value, uint16_t now) {
+  const uint32_t key = regKey(slave, fn, addr);
+  uint16_t i = regLowerBound(key);
+  if (i < regCount && regKey(regs[i].slave, regs[i].fn, regs[i].addr) == key) {
+    regs[i].value = value;
+    regs[i].stamp = now;
+    return;
+  }
+  if (regCount >= REG_SLOTS) {   // Table pleine : on retire la valeur la plus ancienne (hors lectures demandées)
+    int32_t old = -1;
+    for (uint16_t k = 0; k < regCount; k++)
+      if (!regWatched(regs[k]) && (old < 0 || (uint16_t)(now - regs[k].stamp) > (uint16_t)(now - regs[old].stamp))) old = k;
+    if (old < 0) return;
+    memmove(&regs[old], &regs[old + 1], (regCount - old - 1) * sizeof(RegValue));
+    regCount--;
+    if (old < i) i--;
+  }
+  memmove(&regs[i + 1], &regs[i], (regCount - i) * sizeof(RegValue));
+  regs[i] = {slave, fn, addr, value, now};
+  regCount++;
+}
+
+// Mémorise les valeurs d'une réponse de lecture (fonctions 1 à 4)
+static void regStore(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count, const uint8_t* data, uint8_t len) {
+  if (fn < 1 || fn > 4 || len < 2 || !count) return;
+  const uint16_t bytes = min<uint16_t>(data[1], len - 2);
+  const uint16_t n = min<uint16_t>(min<uint16_t>(count, fn >= 3 ? bytes / 2 : bytes * 8), REG_PER_RESPONSE);
+  const uint16_t now = regSeconds();
+  for (uint16_t k = 0; k < n && (uint32_t)start + k <= 0xFFFF; k++) {
+    const uint16_t v = fn >= 3 ? data[2 + 2 * k] << 8 | data[3 + 2 * k] : (data[2 + k / 8] >> (k % 8)) & 1;
+    regPut(slave, fn, start + k, v, now);
+  }
+}
+
+static Watch* watchFind(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count) {
+  for (auto& w : watches)
+    if (w.slave && w.slave == slave && w.fn == fn && w.start == start && w.count == count) return &w;
+  return nullptr;
+}
+
+void busStatsClear() {
+  memset(slaves, 0, sizeof(slaves));
+  memset(regs, 0, sizeof(regs));
+  regCount = 0;
+}
+
+// ---------- Lectures demandées depuis la page ----------
+
+bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count) {
+  const uint16_t maxCount = fn >= 3 ? WATCH_MAX_REGS : 128;
+  if (slave < 1 || slave > 247 || fn < 1 || fn > 4 || count < 1 || count > maxCount || (uint32_t)start + count > 65536)
+    return false;
+  Watch* w = watchFind(slave, fn, start, count);
+  for (auto& f : watches)
+    if (!w && !f.slave) w = &f;
+  if (!w) return false;
+  *w = {slave, fn, start, count, SR_NONE, 0, true};
+  return true;
+}
+
+void watchRemove(uint8_t index) {
+  if (index < WATCH_MAX) watches[index] = {};
+}
+
+void watchRefresh() {
+  for (auto& w : watches)
+    if (w.slave) w.due = true;
+}
+
+// ======================= Bus RS485 =======================
+
+enum Origin : uint8_t { FROM_TCP, FROM_WATCH, FROM_SCAN };
+
+// Requête en cours sur le bus
+static struct {
+  bool     active;
+  uint8_t  origin;
+  uint8_t  slot;       // Client TCP (FROM_TCP)
+  uint16_t gen, tid;
+  uint8_t  unit, fn;
+  uint16_t start, count;
+  uint32_t sentAt;
+} pend;
+
+// Silence après une diffusion. Par différence de temps : l'ancienne comparaison
+// (int32_t)(millis() - busFreeAt) < 0 bloquait le bus au bout de 24,8 jours sans diffusion.
+static bool     busQuiet = false;
+static uint32_t busQuietSince = 0;
+
+static bool cbRtuTrans(Modbus::ResultCode event, uint16_t transactionId, void* data);
+
+static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
+  pend.unit   = unit;
+  pend.fn     = pdu[0];
+  pend.start  = len >= 3 ? pdu[1] << 8 | pdu[2] : 0;
+  pend.count  = len >= 5 ? pdu[3] << 8 | pdu[4] : 0;
+  pend.origin = origin;
+  pend.sentAt = nowMs();
+  pend.active = true;
+  if (!rtu.rawRequest(unit, pdu, len, cbRtuTrans)) {
+    pend.active = false;
+    return false;
+  }
+  // La recherche ne crée pas d'entrée : un équipement trouvé est ajouté quand il répond
+  if (SlaveStats* s = slaveStats(unit, origin != FROM_SCAN)) {
+    s->requests++;
+    s->lastUsed = uptimeSec();
+  }
+  return true;
+}
+
+// Fin de transaction RTU (appelé par la bibliothèque) : si la requête est encore en cours, pas de réponse
+static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
+  if (!pend.active) return true;
+  if (SlaveStats* s = slaveStats(pend.unit, false)) {
+    s->timeouts++;
+    s->lastResult = SR_TIMEOUT;
+  }
+  if (pend.origin == FROM_WATCH)
+    if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) w->lastResult = SR_TIMEOUT;
+  if (pend.origin == FROM_TCP) {
+    // Réponse "l'esclave n'a pas répondu" (0x0B) prévue par la norme, au lieu de laisser le client attendre
+    if (event == Modbus::EX_TIMEOUT) stats.timeouts++;
+    else stats.errors++;
+    tcpException(pend.slot, pend.gen, pend.tid, pend.unit, pend.fn, EXC_NO_RESPONSE);
+    Serial.printf("RTU : pas de réponse de l'esclave %u (%02X)\r\n", pend.unit, event);
+  }
+  pend.active = false;
+  return true;
+}
+
+// Trame reçue sur le bus (appelé par la bibliothèque, CRC déjà vérifié)
+static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
+  auto src = (Modbus::frame_arg_t*)custom;
+  // Réponse tardive (après le délai), d'un autre esclave ou à une autre fonction : ignorée
+  if (!len || !pend.active || src->slaveId != pend.unit || (data[0] & 0x7F) != pend.fn)
+    return Modbus::EX_PASSTHROUGH;
+
+  // État de l'équipement (une exception prouve aussi qu'il est présent et communique)
+  SlaveStats* s = slaveStats(pend.unit, true);
+  if (!s->requests) s->requests = 1;   // Nouvel équipement trouvé par la recherche
+  s->responses++;
+  s->lastSeen = s->lastUsed = uptimeSec();
+  s->lastRttMs = (uint16_t)min<uint32_t>(nowMs() - pend.sentAt, 65535);
+  if (data[0] & 0x80) {
+    s->exceptions++;
+    s->lastResult = SR_EXCEPTION;
+    s->lastException = len > 1 ? data[1] : 0;
+  } else {
+    s->lastResult = SR_OK;
+    // Valeurs mémorisées : celles lues par les clients TCP (au passage) et par la page
+    if (pend.origin != FROM_SCAN) regStore(pend.unit, pend.fn, pend.start, pend.count, data, len);
+  }
+  if (pend.origin == FROM_WATCH)
+    if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) {
+      w->lastResult = s->lastResult;
+      w->lastException = s->lastException;
+    }
+
+  if (pend.origin == FROM_TCP) {
+    tcpSend(pend.slot, pend.gen, pend.tid, pend.unit, data, len);
+    stats.responses++;
+  } else if (pend.origin == FROM_SCAN) {
+    busScan.found++;
+    Serial.printf("Équipement trouvé à l'adresse %u\r\n", pend.unit);
+  }
+  pend.active = false;
+  return Modbus::EX_SUCCESS;   // Traitement terminé : la bibliothèque n'a rien d'autre à faire de la trame
+}
+
+// Requête suivante de la file d'attente TCP
+static void dispatchQueued() {
+  QueuedReq q = queue[qHead];
+  qHead = (qHead + 1) % QUEUE_SIZE;
+  qCount--;
+  if (nowMs() - q.at > QUEUE_MAX_WAIT_MS) {         // Le client a déjà abandonné
+    tcpException(q.slot, q.gen, q.tid, q.unit, q.pdu[0], EXC_BUSY);
+    stats.busy++;
+  } else if (!q.unit) {                               // Diffusion : aucun esclave ne répond
+    rtu.rawRequest(0, q.pdu, q.len);
+    tcpException(q.slot, q.gen, q.tid, 0, q.pdu[0], EXC_ACKNOWLEDGE);
+    stats.broadcasts++;
+    busQuiet = true;
+    busQuietSince = nowMs();
+  } else {
+    pend.slot = q.slot;
+    pend.gen  = q.gen;
+    pend.tid  = q.tid;
+    if (rtuSend(q.unit, q.pdu, q.len, FROM_TCP)) {
+      stats.requests++;
+    } else {
+      tcpException(q.slot, q.gen, q.tid, q.unit, q.pdu[0], EXC_PATH);
+      stats.errors++;
+    }
+  }
+  free(q.pdu);
+}
+
+static bool watchTask() {
+  for (auto& w : watches) {
+    if (!w.slave || !w.due) continue;
+    w.due = false;
+    uint8_t req[] = {w.fn, (uint8_t)(w.start >> 8), (uint8_t)w.start, (uint8_t)(w.count >> 8), (uint8_t)w.count};
+    if (rtuSend(w.slave, req, sizeof(req), FROM_WATCH)) return true;
+  }
+  return false;
+}
+
+// ---------- Recherche des équipements ----------
+
+void busScanStart(uint8_t first, uint8_t last) {
+  busScan.first  = constrain(first, 1, 247);
+  busScan.last   = constrain(last, busScan.first, 247);
+  busScan.next   = busScan.first;
+  busScan.found  = 0;
+  busScan.active = true;
+  Serial.printf("Recherche des équipements RS485 : adresses %u à %u\r\n", busScan.first, busScan.last);
+}
+
+void busScanStop() {
+  busScan.active = false;   // La requête en cours (s'il y en a une) se termine normalement
+}
+
+static void scanTask() {
+  if (!busScan.active) return;
+  if (busScan.next > busScan.last) {
+    busScan.active = false;
+    Serial.printf("Recherche terminée : %u équipement(s)\r\n", busScan.found);
+    return;
+  }
+  uint8_t req[] = {0x03, 0x00, 0x00, 0x00, 0x01};  // Lecture du registre 0 (même une exception prouve la présence)
+  rtuSend(busScan.next++, req, sizeof(req), FROM_SCAN);
+}
+
+// ======================= Démarrage et boucle =======================
+
+static EspSoftwareSerial::Config swSerialConfig(uint8_t fmt) {
+  switch (fmt) {
+    case FMT_8N1: return SWSERIAL_8N1;
+    case FMT_8O1: return SWSERIAL_8O1;
+    case FMT_8N2: return SWSERIAL_8N2;
+    case FMT_8E1:
+    default:      return SWSERIAL_8E1;
+  }
+}
+
+void gatewayBegin() {
+  S.begin(config.baud, swSerialConfig(config.serialFormat), 12, 14, false, 256, 0); // RX = D6 (GPIO12), TX = D5 (GPIO14)
+  rtu.begin(&S);
+  rtu.master();
+  rtu.onRaw(cbRtuRaw);
+  server.begin();
+  Serial.printf("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n", config.baud, serialFormatName(config.serialFormat), TCP_PORT);
+}
+
+// Une fois par minute : âge des registres plafonné, pour que l'horodatage sur 16 bits (qui repasse
+// à 0 toutes les 18 h) ne fasse jamais paraître récente une valeur lue il y a longtemps
+static void regAgeCap() {
+  static uint32_t last = 0;
+  const uint32_t t = uptimeSec();
+  if (t - last < 60) return;
+  last = t;
+  const uint16_t now = regSeconds();
+  for (uint16_t i = 0; i < regCount; i++)
+    if (regAge(regs[i]) > REG_AGE_MAX) regs[i].stamp = now - REG_AGE_MAX;
+}
+
+void gatewayLoop() {
+  rtu.task();       // Réponse RTU -> client TCP au plus tôt
+  tcpAccept();
+  tcpPoll();
+  regAgeCap();
+  if (busQuiet && nowMs() - busQuietSince < BROADCAST_GAP_MS) return;
+  busQuiet = false;
+  if (pend.active) return;
+  if (qCount) dispatchQueued();
+  else if (!watchTask()) scanTask();
+}

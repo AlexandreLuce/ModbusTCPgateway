@@ -1,0 +1,874 @@
+// Page web : état, équipements RS485 et registres (en direct), configuration, mise à jour OTA.
+// Le serveur envoie la structure de la page ; les données qui changent (compteurs, équipements,
+// registres) sont envoyées en JSON compact par /data et affichées par le navigateur : l'ESP n'a pas
+// à fabriquer des dizaines de Ko de HTML à chaque actualisation, le Modbus est moins ralenti.
+
+#include "web.h"
+#include "config.h"
+#include "network.h"
+#include "gateway.h"
+#include <ESP8266WiFi.h>
+#include <ESP8266WebServer.h>
+#include <DNSServer.h>
+#include <Updater.h>
+
+static ESP8266WebServer server(80);
+static DNSServer dns;
+static bool dnsActive = false;
+static const char* bootInfo = "";     // Cause du dernier démarrage (main.cpp)
+static bool safeMode = false;         // Mode sans échec : Modbus désactivé, page réduite (OTA possible)
+static bool restartPending = false;   // Redémarrage différé (pour laisser partir la réponse HTTP)
+static uint32_t restartAt = 0;
+
+static const char ADMIN_USER[] = "admin";
+
+// Jeton anti-CSRF, tiré au hasard à chaque démarrage : un autre site ouvert dans le navigateur
+// ne peut pas déclencher d'action (enregistrer, redémarrer, OTA) car il ne connaît pas ce jeton.
+static char token[17];
+
+// CSS et JS servis à part et mis en cache par le navigateur. Leur URL contient une empreinte
+// de la date de compilation de ce fichier : elle change dès que le CSS/JS est modifié.
+static char assetTag[9];
+
+static uint8_t scanFrom = 1, scanTo = 16;   // Dernière plage de recherche (pré-remplie)
+static uint8_t readSlave = 0;               // Dernier équipement lu depuis la page (pré-rempli)
+
+static const char CSS[] PROGMEM = R"CSS(
+:root{--bg:#0a0f1e;--card:#10182b;--card2:#141f37;--in:#0b1324;--line:#22304b;--text:#e6ebf5;--muted:#8b98b4;--acc:#38bdf8;--acc2:#818cf8;--ok:#22c55e;--warn:#f59e0b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);min-height:100vh;
+background:radial-gradient(900px 500px at 0% -10%,rgba(56,189,248,.13),transparent 60%),radial-gradient(900px 500px at 100% 0%,rgba(129,140,248,.12),transparent 60%),var(--bg)}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:1200px;margin:0 auto;padding:22px 18px 8px}
+.logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;font-weight:800;color:#0a0f1e;font-size:.9em}
+h1{font-size:1.15em;margin:0;font-weight:650}.sub{color:var(--muted);font-size:.82em}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:.82em;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}.dot.ap{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+main{max-width:1200px;margin:0 auto;padding:10px 18px 36px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:16px}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:18px 20px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.wide{grid-column:1/-1}
+h2{font-size:.74em;text-transform:uppercase;letter-spacing:.13em;color:var(--muted);margin:0 0 14px;font-weight:650}
+h3{font-size:.98em;margin:0 0 6px;font-weight:650}
+label{display:block;margin:12px 0 5px;font-size:.84em;color:var(--muted)}
+input,select{width:100%;padding:10px 12px;background:var(--in);border:1px solid var(--line);border-radius:10px;color:var(--text);font-size:.95em;outline:none}
+input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(56,189,248,.16)}
+button{padding:9px 15px;border:1px solid var(--line);border-radius:10px;background:#1a2542;color:var(--text);font-size:.9em;cursor:pointer;transition:border-color .15s,background .15s}
+button:hover{border-color:var(--acc);background:#1f2c4f}
+.primary{background:linear-gradient(135deg,var(--acc),var(--acc2));border:0;color:#07101f;font-weight:700;width:100%;padding:13px}
+.danger{background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.45);color:#fca5a5}
+table{width:100%;border-collapse:collapse;font-size:.9em}
+td,th{padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.05)}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:.78em}
+.kv td:first-child{color:var(--muted)}.kv td:last-child{text-align:right;font-weight:550}
+.num td,.num th{text-align:right;font-variant-numeric:tabular-nums}.num td:first-child,.num th:first-child{text-align:left}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}
+.b{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.76em;font-weight:650;white-space:nowrap}
+.bok{background:rgba(34,197,94,.14);color:#86efac}.bex{background:rgba(245,158,11,.15);color:#fcd34d}.ber{background:rgba(239,68,68,.15);color:#fca5a5}
+.msg{padding:12px 15px;border-radius:12px;margin-bottom:14px;border:1px solid}
+.ok{background:rgba(34,197,94,.09);border-color:rgba(34,197,94,.35);color:#bbf7d0}.err{background:rgba(239,68,68,.09);border-color:rgba(239,68,68,.35);color:#fecaca}
+.hint{font-size:.8em;color:var(--muted);margin-top:9px}
+.row{display:flex;gap:18px}.row label{display:flex;align-items:center;gap:7px;margin:4px 0;color:var(--text);font-size:.95em}.row input{width:auto}
+.line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}.line input{width:6.5em}.line select{width:auto}.line span{color:var(--muted);font-size:.84em}
+.inline{display:inline-block;margin:0 8px 0 0}
+#nets button{display:block;width:100%;text-align:left;margin-top:6px}
+input[type=file]{padding:8px;margin-bottom:10px}progress{width:100%;height:8px;margin-top:12px;display:none;accent-color:var(--acc)}
+.devs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
+.dev{background:rgba(11,19,36,.7);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.run{margin-top:14px;font-size:.8em;color:var(--muted)}.run b{color:var(--text);font-weight:600}
+.f{color:var(--acc);font-weight:650}.neg{color:var(--muted);font-size:.85em}
+.x{padding:1px 9px;font-size:.85em;margin-left:8px}
+.wl{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:.88em}
+.empty{color:var(--muted);font-size:.9em;padding:6px 0}
+a{color:var(--acc)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 18px;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:14px;width:fit-content;max-width:100%}
+.tabs button{border:0;background:none;color:var(--muted);padding:8px 16px;border-radius:10px;font-weight:600}
+.tabs button:hover{color:var(--text);background:#1a2542}
+.tabs button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#07101f}
+.js .tab{display:none}.js .tab.on{display:block}
+)CSS";
+
+static const char JS[] PROGMEM = R"JS(
+const $=i=>document.getElementById(i),T=document.querySelector('main').dataset.t,TB=document.querySelectorAll('.tabs button');
+let tab='',tm,scanning=0;
+function show(n,init){if(!$('t-'+n))n=TB.length?TB[0].dataset.t:'';tab=n;
+document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+n));TB.forEach(b=>b.classList.toggle('on',b.dataset.t==n));
+if(location.hash.slice(1)!=n)history.replaceState(null,'','#'+n);if(!init)refresh()}
+if(TB.length){document.documentElement.classList.add('js');TB.forEach(b=>b.onclick=()=>show(b.dataset.t));show(location.hash.slice(1),1)}
+function upd(){const s=$('st'),c=document.querySelector('input[name=dhcp]:checked');if(s&&c)s.style.display=c.value=='1'?'none':'block'}
+document.querySelectorAll('input[name=dhcp]').forEach(e=>e.onchange=upd);upd();
+function scan(){const b=$('sb'),d=$('nets');b.disabled=true;b.textContent='Recherche...';
+(function poll(s){fetch(s?'/scan?start=1':'/scan').then(r=>{if(r.status==202){setTimeout(poll,700);return null}if(!r.ok)throw 0;return r.json()}).then(l=>{if(!l)return;
+d.innerHTML='';l.forEach(n=>{const o=document.createElement('button');o.type='button';
+o.textContent=n.ssid+'  ('+n.rssi+' dBm'+(n.open?', ouvert':'')+')';o.onclick=()=>{document.getElementsByName('ssid')[0].value=n.ssid;document.getElementsByName('pass')[0].focus()};d.appendChild(o)});
+b.textContent=l.length?'Rechercher à nouveau':'Aucun réseau trouvé';b.disabled=false}).catch(()=>{b.textContent='Échec, réessayer';b.disabled=false})})(1)}
+function upl(f){const i=f.querySelector('input[type=file]'),b=f.querySelector('button'),p=$('pr'),t=$('pt');
+if(!i.files.length){alert('Choisir un fichier firmware.bin');return false}
+if(!confirm('Installer '+i.files[0].name+' ? La passerelle redémarrera.'))return false;
+b.disabled=true;p.style.display='block';t.textContent='Envoi... ne pas couper l\'alimentation.';
+const x=new XMLHttpRequest();x.open('POST',f.action);
+x.upload.onprogress=e=>{if(e.lengthComputable){p.value=e.loaded*100/e.total;if(e.loaded==e.total)t.textContent='Écriture en flash...'}};
+x.onload=()=>{document.open();document.write(x.responseText);document.close()};
+x.onerror=()=>{b.disabled=false;p.style.display='none';t.textContent='Erreur de transfert, réessayer.'};
+const d=new FormData();d.append('firmware',i.files[0]);x.send(d);return false}
+// ---- Équipements et registres (données de /data) ----
+const FN={1:'Bobines',2:'Entrées TOR',3:'Maintien',4:'Entrée'},
+EX={1:'fonction non supportée',2:'adresse de registre inexistante',3:'valeur refusée',4:"défaut de l'équipement",6:'équipement occupé'},
+hx=(v,n)=>v.toString(16).toUpperCase().padStart(n,'0'),
+ago=s=>s<0?'jamais':s<60?s+' s':s<3600?Math.floor(s/60)+' min':s<86400?Math.floor(s/3600)+' h':Math.floor(s/86400)+' j',
+dur=s=>Math.floor(s/86400)+'j '+String(Math.floor(s/3600)%24).padStart(2,'0')+'h '+String(Math.floor(s/60)%60).padStart(2,'0')+'m '+String(s%60).padStart(2,'0')+'s',
+tok='<input type="hidden" name="t" value="'+T+'">',
+badge=(r,e)=>r==1?'<span class="b bok">Répond</span>':r==2?'<span class="b bex" title="L\'équipement répond mais refuse la requête : '+(EX[e]||'exception')+'">Exception '+hx(e,2)+'</span>':r==3?'<span class="b ber">Muet</span>':'–',
+dv=new DataView(new ArrayBuffer(4));
+function flt(h,l){dv.setUint16(0,h);dv.setUint16(2,l);const f=dv.getFloat32(0),a=Math.abs(f);
+if(!isFinite(f)||(!((h>>7)&255)&&f))return'';return a&&(a>=1e7||a<1e-3)?f.toExponential(3):f.toFixed(a>=1000?1:a>=10?2:4)}
+function set(i,v){const e=$(i);if(e)e.textContent=v}
+function render(d){const s=d.st;
+set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('bz',s[3]);set('er',s[4]);set('bc',s[5]);
+set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('up',dur(d.up));set('hp',d.hp+' octets (bloc max '+d.mb+')');set('ri',d.ri+' dBm');
+scanning=d.sc[0];let h='';
+if(scanning)h+='<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>';
+h+=d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réponses</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
+'<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+v[3]+'/'+v[4]+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
+:'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche ci-dessous.</div>';
+$('bus').innerHTML=h;
+if(!d.reg)return;
+const by={};d.reg.forEach(r=>(by[r[0]]=by[r[0]]||[]).push(r));
+h=Object.keys(by).length?'<div class="devs">'+Object.keys(by).map(k=>'<div class="dev"><h3>Équipement '+k+'</h3>'+by[k].map(r=>{
+const v=r[4],a=r[2],n=v.length;let t='<div class="run"><b>'+FN[r[1]]+' '+a+(n>1?' – '+(a+n-1):'')+'</b> · il y a '+(r[3]>=43200?'plus de 12 h':ago(r[3]))+'</div><table class="num mono">';
+if(r[1]>2){t+='<tr><th>Reg.</th><th>Valeur</th><th>Hexa</th><th>Float32</th></tr>';
+v.forEach((x,i)=>{t+='<tr><td>'+(a+i)+'</td><td>'+x+(x>32767?' <span class="neg">('+(x-65536)+')</span>':'')+'</td><td>'+hx(x,4)+'</td><td class="f">'+(i%2==0&&i+1<n?flt(x,v[i+1]):'')+'</td></tr>'})}
+else for(let i=0;i<n;i+=8)t+='<tr><td>'+(a+i)+'</td><td colspan="3">'+v.slice(i,i+8).join(' ')+'</td></tr>';
+return t+'</table>'}).join('')+'</div>').join('')+'</div>'
+:'<div class="empty">Aucun registre lu pour l\'instant.</div>';
+if(d.w.length)h+='<h3 style="margin-top:18px">Lectures demandées depuis cette page</h3>'+d.w.map(w=>'<div class="wl"><span>Équipement '+w[1]+' · '+FN[w[2]]+' '+w[3]+(w[4]>1?' – '+(w[3]+w[4]-1):'')+' '+badge(w[5],w[6])+
+'</span><form data-ajax method="post" action="/regdel">'+tok+'<input type="hidden" name="i" value="'+w[0]+'"><button class="x" title="Ne plus lire">×</button></form></div>').join('');
+$('regs').innerHTML=h}
+function refresh(){clearTimeout(tm);if(!$('bus'))return;fetch(tab=='reg'?'/data':'/data?r=0').then(r=>{if(!r.ok)throw 0;return r.json()}).then(render).catch(()=>{}).finally(()=>tm=setTimeout(refresh,scanning?1000:2500))}
+document.addEventListener('submit',e=>{const f=e.target;if(!('ajax' in f.dataset))return;e.preventDefault();
+fetch(f.action+'?j=1',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.ok?refresh():r.text().then(t=>{document.open();document.write(t);document.close()}))});
+if($('bus'))refresh();
+)JS";
+
+// ---------- Utilitaires ----------
+
+static String htmlEscape(const char* s) {
+  String out;
+  out.reserve(strlen(s) + 8);
+  for (; *s; s++) {
+    switch (*s) {
+      case '&':  out += F("&amp;");  break;
+      case '<':  out += F("&lt;");   break;
+      case '>':  out += F("&gt;");   break;
+      case '"':  out += F("&quot;"); break;
+      case '\'': out += F("&#39;");  break;
+      default:   out += *s;
+    }
+  }
+  return out;
+}
+static String htmlEscape(const String& s) { return htmlEscape(s.c_str()); }
+
+static void jsonEscapeTo(String& out, const String& s) {
+  for (char c : s) {
+    if (c == '"' || c == '\\') { out += '\\'; out += c; }
+    else if ((uint8_t)c < 0x20) out += ' ';
+    else out += c;
+  }
+}
+
+static String ipStr(uint32_t ip) { return IPAddress(ip).toString(); }
+
+static String uptimeStr() {
+  uint32_t s = uptimeSec();
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%uj %02uh %02um %02us", s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60);
+  return buf;
+}
+
+static void scheduleRestart(uint32_t delayMs) {
+  restartPending = true;
+  restartAt = millis() + delayMs;
+}
+
+// Requête arrivée par l'AP de secours (déjà protégé par le mot de passe WPA2)
+static bool isApClient() {
+  return netApActive() && server.client().localIP() == netApIP();
+}
+
+static bool isAuthenticated() {
+  return isApClient() || server.authenticate(ADMIN_USER, config.adminPassword);
+}
+
+// Sur le réseau local, la page est protégée par une authentification (admin / mot de passe admin)
+static bool checkAuth() {
+  if (isAuthenticated()) return true;
+  server.requestAuthentication(BASIC_AUTH, "Passerelle Modbus");
+  return false;
+}
+
+static void tableRow(String& h, const __FlashStringHelper* name, const String& value, const char* id = nullptr) {
+  h += F("<tr><td>");
+  h += name;
+  h += F("</td><td");
+  if (id) { h += F(" id=\""); h += id; h += '"'; }
+  h += '>';
+  h += value;
+  h += F("</td></tr>");
+}
+
+static void pageHeader(String& h) {
+  h += F("<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">"
+         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\">"
+         "<title>Passerelle Modbus</title><link rel=\"stylesheet\" href=\"/s.css?v=");
+  h += assetTag;
+  h += F("\"></head><body><header><div class=\"logo\">MB</div><div><h1>Passerelle Modbus</h1>"
+         "<div class=\"sub\">TCP &#8644; RTU &middot; v" FW_VERSION "</div></div><span class=\"pill\"><span class=\"dot");
+  if (!netConnected()) h += F(" ap");
+  h += F("\"></span>");
+  h += netConnected() ? WiFi.localIP().toString() : String(F("AP de secours ")) + netApIP().toString();
+  h += F("</span></header><main data-t=\"");
+  h += token;
+  h += F("\">");
+}
+
+static void pageFooter(String& h) {
+  h += F("<script src=\"/a.js?v=");
+  h += assetTag;
+  h += F("\"></script></main></body></html>");
+}
+
+static void sendMessagePage(const String& msg, bool ok, const String& extra = "") {
+  String h;
+  h.reserve(1200 + msg.length() + extra.length());
+  pageHeader(h);
+  h += ok ? F("<div class=\"msg ok\">") : F("<div class=\"msg err\">");
+  h += msg;
+  h += F("</div>");
+  h += extra;
+  h += F("<p><a href=\"/\">Retour</a></p></main></body></html>");
+  server.send(ok ? 200 : 400, F("text/html; charset=utf-8"), h);
+}
+
+// Réponses envoyées en morceaux : le texte est accumulé dans h puis envoyé par blocs d'environ 1,5 Ko,
+// la réponse complète n'est jamais entièrement en mémoire.
+static void beginChunked(String& h, bool json = false) {
+  h.reserve(1700);
+  server.sendHeader(F("Cache-Control"), F("no-store"));
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, json ? F("application/json") : F("text/html; charset=utf-8"), "");
+}
+
+static void flush(String& h, bool force = false) {
+  if (h.length() && (force || h.length() >= 1400)) {
+    server.sendContent(h);
+    h = "";   // La capacité réservée est conservée
+  }
+}
+
+static void endChunked(String& h) {
+  flush(h, true);
+  server.sendContent("");   // Fin de la réponse
+}
+
+// Vérifie le jeton anti-CSRF d'un formulaire
+static bool checkToken() {
+  if (server.arg("t") == token) return true;
+  sendMessagePage(F("Page expirée (la passerelle a redémarré). Rechargez la page et recommencez."), false);
+  return false;
+}
+
+static void tokenField(String& h) {
+  h += F("<input type=\"hidden\" name=\"t\" value=\"");
+  h += token;
+  h += F("\">");
+}
+
+// Fin d'une action : 204 pour la page (requête en arrière-plan, ?j=1), sinon retour à la page
+static void actionDone() {
+  if (server.hasArg("j")) {
+    server.send(204);
+  } else {
+    server.sendHeader(F("Location"), F("/"));
+    server.send(303);
+  }
+}
+
+// ---------- Pages ----------
+
+static void otaAndMaintenance(String& h);
+
+static void handleRoot() {
+  if (!checkAuth()) return;
+  String h;
+  beginChunked(h);
+  pageHeader(h);
+
+  if (safeMode) {   // Page réduite : rien qui dépende de la partie Modbus
+    h += F("<div class=\"msg err\"><b>Mode sans échec</b>&nbsp;: la passerelle a redémarré plusieurs fois de suite "
+           "sur une erreur. Le Modbus est désactivé. Installez un firmware corrigé ci-dessous, ou redémarrez pour réessayer.</div>"
+           "<p class=\"hint\">Firmware actuel&nbsp;: v" FW_VERSION " (" __DATE__ " " __TIME__ "). Dernier démarrage&nbsp;: ");
+    h += bootInfo;
+    h += F(". Mémoire libre&nbsp;: ");
+    h += ESP.getFreeHeap();
+    h += F(" octets.</p>");
+    otaAndMaintenance(h);
+    pageFooter(h);
+    endChunked(h);
+    return;
+  }
+
+  watchRefresh();   // Lectures demandées depuis la page : valeurs fraîches
+
+  // Onglets (affichés par le navigateur : la page reste une seule requête)
+  h += F("<nav class=\"tabs\"><button data-t=\"etat\">Tableau de bord</button><button data-t=\"reg\">Registres</button>"
+         "<button data-t=\"cfg\">Configuration</button><button data-t=\"mnt\">Maintenance</button></nav>");
+
+  // État (les valeurs qui changent sont mises à jour en direct par la page)
+  h += F("<div class=\"tab\" id=\"t-etat\"><div class=\"grid\"><section class=\"card\"><h2>État</h2><table class=\"kv\">");
+  if (netConnected()) {
+    tableRow(h, F("Wi-Fi"), "Connecté à " + htmlEscape(WiFi.SSID()));
+    tableRow(h, F("Adresse IP"), WiFi.localIP().toString() + (config.dhcp ? F(" (DHCP)") : F(" (statique)")));
+    tableRow(h, F("Signal"), String(WiFi.RSSI()) + F(" dBm"), "ri");
+  } else {
+    tableRow(h, F("Wi-Fi"), config.ssid[0] ? "Non connecté (" + htmlEscape(config.ssid) + ")" : String(F("Aucun réseau configuré")));
+  }
+  tableRow(h, F("AP de secours"), netApActive() ? String(netApName()) + " &ndash; " + netApIP().toString() : String(F("Inactif")));
+  tableRow(h, F("Modbus RTU"), String(config.baud) + " bauds, " + serialFormatName(config.serialFormat));
+  tableRow(h, F("Connexions Modbus TCP"), String(tcpClientCount()) + F(" / ") + TCP_MAX_CLIENTS, "cn");
+  tableRow(h, F("Requêtes transmises"), String(stats.requests), "rq");
+  tableRow(h, F("Réponses"), String(stats.responses), "rs");
+  tableRow(h, F("Timeouts RTU"), String(stats.timeouts), "to");
+  tableRow(h, F("Refus (occupé)"), String(stats.busy), "bz");
+  tableRow(h, F("Erreurs"), String(stats.errors), "er");
+  tableRow(h, F("Diffusions"), String(stats.broadcasts), "bc");
+  tableRow(h, F("File d'attente (max)"), String(queueLength()) + F(" (") + stats.queueMax + F(") / ") + QUEUE_SIZE, "qu");
+  tableRow(h, F("En marche depuis"), uptimeStr(), "up");
+  tableRow(h, F("Dernier démarrage"), bootInfo);
+  tableRow(h, F("Mémoire libre"), String(ESP.getFreeHeap()) + F(" octets"), "hp");
+  tableRow(h, F("Firmware"), F("v" FW_VERSION " (" __DATE__ ")"));
+  h += F("</table></section>");
+  flush(h);
+
+  // Équipements RS485 (tableau rempli par la page)
+  h += F("<section class=\"card\"><h2>Équipements RS485</h2><div id=\"bus\"><div class=\"empty\">Chargement&hellip;</div></div>"
+         "<form class=\"line\" data-ajax method=\"post\" action=\"/busscan\">");
+  tokenField(h);
+  h += F("<span>Rechercher de</span><input type=\"number\" name=\"from\" min=\"1\" max=\"247\" value=\"");
+  h += scanFrom;
+  h += F("\"><span>à</span><input type=\"number\" name=\"to\" min=\"1\" max=\"247\" value=\"");
+  h += scanTo;
+  h += F("\"><button>Rechercher</button></form>"
+         "<div class=\"hint\">Lit le registre 0 à chaque adresse, sans rien modifier. Environ 1&nbsp;s par adresse sans équipement&nbsp;; "
+         "les clients Modbus TCP restent servis entre deux interrogations. Un équipement qui répond par une exception est bien présent.</div>"
+         "<form class=\"line\" data-ajax method=\"post\" action=\"/busclear\">");
+  tokenField(h);
+  h += F("<button>Effacer la liste</button></form></section></div></div>");
+
+  // Registres (remplis par la page) et lecture à la demande
+  if (!readSlave)
+    for (const auto& s : slaves)
+      if (s.addr && s.responses && (!readSlave || s.addr < readSlave)) readSlave = s.addr;
+  const uint8_t slave = readSlave ? readSlave : 1;
+  uint16_t firstReg = 0;
+  for (uint16_t i = 0; i < regCount; i++)
+    if (regs[i].slave == slave && regs[i].fn == 3) { firstReg = regs[i].addr; break; }
+  h += F("<div class=\"tab\" id=\"t-reg\"><section class=\"card\" style=\"margin-bottom:16px\"><h2>Registres</h2><div id=\"regs\"><div class=\"empty\">Chargement&hellip;</div></div>"
+         "<h3 style=\"margin-top:18px\">Lire des registres</h3><form class=\"line\" data-ajax method=\"post\" action=\"/regwatch\">");
+  tokenField(h);
+  h += F("<span>Équipement</span><input type=\"number\" name=\"slave\" min=\"1\" max=\"247\" value=\"");
+  h += slave;
+  h += F("\"><select name=\"fn\"><option value=\"3\">Maintien (03)</option><option value=\"4\">Entrée (04)</option>"
+         "<option value=\"1\">Bobines (01)</option><option value=\"2\">Entrées TOR (02)</option></select>"
+         "<span>adresse</span><input type=\"number\" name=\"start\" min=\"0\" max=\"65535\" value=\"");
+  h += firstReg;
+  h += F("\"><span>nombre</span><input type=\"number\" name=\"count\" min=\"1\" max=\"125\" value=\"10\"><button>Lire</button></form>"
+         "<div class=\"hint\">Lecture seule, relue toutes les 2,5&nbsp;s tant que cette page est ouverte (");
+  h += WATCH_MAX;
+  h += F(" lectures au plus, 125 registres chacune). Les registres lus par vos clients Modbus s'affichent aussi, sans requête "
+         "supplémentaire sur le bus (");
+  h += REG_SLOTS;
+  h += F(" registres mémorisés au plus, partagés entre les équipements). Adresses à partir de 0 (registre 40001 = maintien 0). "
+         "Float32&nbsp;: paire de registres, mot de poids fort d'abord.</div></section></div>");
+  flush(h);
+
+  // Configuration
+  h += F("<div class=\"tab\" id=\"t-cfg\"><form method=\"post\" action=\"/save\" class=\"grid\">");
+  tokenField(h);
+  h += F("<section class=\"card\"><h2>Wi-Fi</h2>"
+         "<label>Réseau (SSID)</label><input name=\"ssid\" maxlength=\"32\" value=\"");
+  h += htmlEscape(config.ssid);
+  h += F("\"><button type=\"button\" id=\"sb\" onclick=\"scan()\" style=\"margin-top:8px\">Rechercher les réseaux</button><div id=\"nets\"></div>"
+         "<label>Mot de passe Wi-Fi</label><input type=\"password\" name=\"pass\" maxlength=\"64\" autocomplete=\"new-password\" placeholder=\"inchangé si vide\">"
+         "<div class=\"hint\">Si le SSID change et que le mot de passe est vide, le réseau est considéré comme ouvert. "
+         "SSID vide&nbsp;: la passerelle reste en mode point d'accès.</div></section>");
+
+  h += F("<section class=\"card\"><h2>Adresse IP</h2><div class=\"row\">"
+         "<label><input type=\"radio\" name=\"dhcp\" value=\"1\"");
+  if (config.dhcp) h += F(" checked");
+  h += F("> DHCP</label><label><input type=\"radio\" name=\"dhcp\" value=\"0\"");
+  if (!config.dhcp) h += F(" checked");
+  h += F("> Statique</label></div><div id=\"st\">"
+         "<label>Adresse IP</label><input name=\"ip\" value=\"");
+  h += ipStr(config.ip);
+  h += F("\"><label>Passerelle</label><input name=\"gw\" value=\"");
+  h += ipStr(config.gateway);
+  h += F("\"><label>Masque</label><input name=\"mask\" value=\"");
+  h += ipStr(config.subnet);
+  h += F("\"><label>DNS</label><input name=\"dns\" value=\"");
+  h += ipStr(config.dns);
+  h += F("\"></div></section>");
+  flush(h);
+
+  h += F("<section class=\"card\"><h2>Modbus RTU</h2><label>Vitesse (bauds)</label><select name=\"baud\">");
+  for (size_t i = 0; i < BAUD_RATES_COUNT; i++) {
+    h += F("<option");
+    if (BAUD_RATES[i] == config.baud) h += F(" selected");
+    h += '>';
+    h += BAUD_RATES[i];
+    h += F("</option>");
+  }
+  h += F("</select><label>Format</label><select name=\"fmt\">");
+  for (uint8_t f = 0; f < FMT_COUNT; f++) {
+    h += F("<option value=\"");
+    h += f;
+    h += '"';
+    if (f == config.serialFormat) h += F(" selected");
+    h += '>';
+    h += serialFormatName(f);
+    h += F("</option>");
+  }
+  h += F("</select><div class=\"hint\">RX = D6 (GPIO12), TX = D5 (GPIO14). Port Modbus TCP&nbsp;: 502.</div></section>");
+
+  h += F("<section class=\"card\"><h2>Mot de passe administrateur</h2>"
+         "<label>Nouveau mot de passe</label><input type=\"password\" name=\"admin\" maxlength=\"32\" autocomplete=\"new-password\" placeholder=\"inchangé si vide\">"
+         "<div class=\"hint\">8 caractères minimum. Sert pour l'AP de secours (<b>");
+  h += netApName();
+  h += F("</b>) et pour cette page depuis le réseau local (utilisateur <b>admin</b>).</div></section>"
+         "<div class=\"wide\"><button class=\"primary\">Enregistrer et redémarrer</button></div></form></div>");
+
+  h += F("<div class=\"tab\" id=\"t-mnt\">");
+  otaAndMaintenance(h);
+  h += F("</div>");
+  pageFooter(h);
+  endChunked(h);
+}
+
+// Mise à jour OTA et maintenance (aussi sur la page du mode sans échec)
+static void otaAndMaintenance(String& h) {
+  // Mise à jour OTA (jeton dans l'URL : il doit être lu avant la réception du fichier)
+  h += F("<div class=\"grid\"><section class=\"card\"><h2>Mise à jour du firmware</h2>"
+         "<form method=\"post\" action=\"/update?t=");
+  h += token;
+  h += F("\" enctype=\"multipart/form-data\" onsubmit=\"return upl(this)\">"
+         "<input type=\"file\" name=\"firmware\" accept=\".bin,.gz\"><button>Installer</button>"
+         "<progress id=\"pr\" max=\"100\" value=\"0\"></progress><div class=\"hint\" id=\"pt\">Fichier <b>firmware.bin</b> (ou .bin.gz) généré par PlatformIO. "
+         "Actuel&nbsp;: ");
+  h += ESP.getSketchSize() / 1024;
+  h += F("&nbsp;Ko, place disponible&nbsp;: ");
+  h += ESP.getFreeSketchSpace() / 1024;
+  h += F("&nbsp;Ko. La configuration est conservée.</div></form></section>");
+
+  h += F("<section class=\"card\"><h2>Maintenance</h2><form class=\"inline\" method=\"post\" action=\"/reboot\">");
+  tokenField(h);
+  h += F("<button>Redémarrer</button></form>"
+         "<form class=\"inline\" method=\"post\" action=\"/factory\" onsubmit=\"return confirm('Revenir aux réglages par défaut ?')\">");
+  tokenField(h);
+  h += F("<button class=\"danger\">Réglages par défaut</button></form></section></div>");
+}
+
+// Données en direct pour la page (JSON compact, voir render() dans le JS) :
+// st = compteurs, sc = recherche, dev = équipements, reg = plages de registres consécutifs, w = lectures demandées
+static void handleData() {
+  if (!checkAuth()) return;
+  const bool withRegs = server.arg("r") != "0";   // r=0 : onglet Registres fermé, rien à relire ni à envoyer
+  if (withRegs) watchRefresh();                    // L'onglet est ouvert : relit les registres demandés
+  const uint32_t now = uptimeSec();
+  String h;
+  beginChunked(h, true);
+
+  h += F("{\"up\":");
+  h += now;
+  h += F(",\"ri\":");
+  h += WiFi.RSSI();
+  h += F(",\"hp\":");
+  h += ESP.getFreeHeap();
+  h += F(",\"mb\":");
+  h += ESP.getMaxFreeBlockSize();
+  const uint32_t st[] = {stats.requests, stats.responses, stats.timeouts, stats.busy, stats.errors, stats.broadcasts,
+                         queueLength(), stats.queueMax, tcpClientCount(), TCP_MAX_CLIENTS, QUEUE_SIZE};
+  h += F(",\"st\":[");
+  for (size_t i = 0; i < sizeof(st) / sizeof(st[0]); i++) { if (i) h += ','; h += st[i]; }
+  h += F("],\"sc\":[");
+  h += busScan.active ? 1 : 0;
+  h += ',';
+  h += busScan.next > busScan.first ? busScan.next - 1 : busScan.first;
+  h += ',';
+  h += busScan.first;
+  h += ',';
+  h += busScan.last;
+  h += ',';
+  h += busScan.found;
+
+  // Équipements, triés par adresse
+  h += F("],\"dev\":[");
+  bool first = true;
+  for (uint16_t addr = 1, done = 0; addr <= 247; addr = done) {
+    done = 248;   // Prochaine adresse présente (tri sans tableau intermédiaire)
+    const SlaveStats* s = nullptr;
+    for (const auto& x : slaves)
+      if (x.addr == addr) s = &x;
+      else if (x.addr > addr && x.addr < done) done = x.addr;
+    if (!s) continue;
+    if (!first) h += ',';
+    first = false;
+    h += '[';
+    h += s->addr;           h += ',';
+    h += s->lastResult;     h += ',';
+    h += s->lastException;  h += ',';
+    h += s->responses;      h += ',';
+    h += s->requests;       h += ',';
+    h += s->lastRttMs;      h += ',';
+    if (s->responses) h += now - s->lastSeen;
+    else h += F("-1");
+    h += ']';
+  }
+
+  if (!withRegs) {                // Onglet Registres fermé : ni registres ni lectures demandées
+    h += F("]}");
+    endChunked(h);
+    return;
+  }
+
+  // Registres : la table est déjà triée, on regroupe les adresses consécutives
+  h += F("],\"reg\":[");
+  for (uint16_t i = 0; i < regCount;) {
+    uint16_t j = i;
+    uint16_t age = regAge(regs[i]);
+    while (j + 1 < regCount && regs[j + 1].slave == regs[i].slave && regs[j + 1].fn == regs[i].fn &&
+           regs[j + 1].addr == regs[j].addr + 1) {
+      j++;
+      age = max(age, regAge(regs[j]));
+    }
+    if (i) h += ',';
+    h += '[';
+    h += regs[i].slave; h += ',';
+    h += regs[i].fn;    h += ',';
+    h += regs[i].addr;  h += ',';
+    h += age;
+    h += F(",[");
+    for (uint16_t k = i; k <= j; k++) { if (k > i) h += ','; h += regs[k].value; }
+    h += F("]]");
+    flush(h);
+    i = j + 1;
+  }
+
+  h += F("],\"w\":[");
+  first = true;
+  for (uint8_t i = 0; i < WATCH_MAX; i++) {
+    const Watch& w = watches[i];
+    if (!w.slave) continue;
+    if (!first) h += ',';
+    first = false;
+    h += '[';
+    h += i;               h += ',';
+    h += w.slave;         h += ',';
+    h += w.fn;            h += ',';
+    h += w.start;         h += ',';
+    h += w.count;         h += ',';
+    h += w.lastResult;    h += ',';
+    h += w.lastException;
+    h += ']';
+  }
+  h += F("]}");
+  endChunked(h);
+}
+
+static void sendAsset(const char* type, PGM_P content) {
+  server.sendHeader(F("Cache-Control"), F("max-age=31536000, immutable"));
+  server.send_P(200, type, content);   // Envoyé directement depuis la flash, sans copie en RAM
+}
+
+static bool parseIp(const char* name, uint32_t& out) {
+  IPAddress ip;
+  if (!ip.fromString(server.arg(name))) return false;
+  out = (uint32_t)ip;
+  return true;
+}
+
+static void handleSave() {
+  if (!checkAuth() || !checkToken()) return;
+
+  GatewayConfig c = config;   // On valide tout avant de modifier la config active
+
+  // Wi-Fi
+  String ssid = server.arg("ssid");
+  ssid.trim();
+  const String& pass = server.arg("pass");
+  if (ssid.length() > 32) return sendMessagePage(F("SSID trop long (32 caractères max)."), false);
+  if (pass.length() && (pass.length() < 8 || pass.length() > 64))
+    return sendMessagePage(F("Le mot de passe Wi-Fi doit faire entre 8 et 64 caractères."), false);
+  const bool ssidChanged = ssid != c.ssid;
+  strlcpy(c.ssid, ssid.c_str(), sizeof(c.ssid));
+  if (pass.length()) strlcpy(c.password, pass.c_str(), sizeof(c.password));
+  else if (ssidChanged) c.password[0] = 0;   // Nouveau réseau sans mot de passe = réseau ouvert
+
+  // Adresse IP
+  c.dhcp = server.arg("dhcp") != "0";
+  if (!c.dhcp) {
+    if (!parseIp("ip", c.ip) || !parseIp("gw", c.gateway) || !parseIp("mask", c.subnet) || !c.ip || !c.subnet)
+      return sendMessagePage(F("Adresse IP, passerelle ou masque invalide."), false);
+    if (server.arg("dns").length() == 0) c.dns = c.gateway;
+    else if (!parseIp("dns", c.dns)) return sendMessagePage(F("Adresse DNS invalide."), false);
+  }
+
+  // Modbus RTU
+  uint32_t baud = server.arg("baud").toInt();
+  long fmt = server.arg("fmt").toInt();
+  if (!isValidBaud(baud)) return sendMessagePage(F("Vitesse invalide."), false);
+  if (fmt < 0 || fmt >= FMT_COUNT) return sendMessagePage(F("Format série invalide."), false);
+  c.baud = baud;
+  c.serialFormat = (uint8_t)fmt;
+
+  // Mot de passe administrateur
+  const String& admin = server.arg("admin");
+  if (admin.length()) {
+    if (admin.length() < 8 || admin.length() > 32)
+      return sendMessagePage(F("Le mot de passe administrateur doit faire entre 8 et 32 caractères."), false);
+    strlcpy(c.adminPassword, admin.c_str(), sizeof(c.adminPassword));
+  }
+
+  config = c;
+  if (!configSave()) return sendMessagePage(F("Erreur d'écriture en flash."), false);
+
+  String info = F("<p>La passerelle redémarre. ");
+  if (!config.ssid[0])
+    info += String(F("Connectez-vous à l'AP <b>")) + netApName() + F("</b> puis ouvrez http://") + netApIP().toString() + '/';
+  else if (!config.dhcp)
+    info += String(F("Nouvelle adresse&nbsp;: <a href=\"http://")) + ipStr(config.ip) + F("/\">http://") + ipStr(config.ip) + F("/</a>");
+  else
+    info += F("L'adresse est attribuée par le DHCP (voir la box/le routeur).");
+  info += F(" Si la connexion Wi-Fi échoue, l'AP de secours s'ouvrira après 2&nbsp;minutes.</p>");
+
+  sendMessagePage(F("Configuration enregistrée."), true, info);
+  scheduleRestart(1500);
+}
+
+static void handleRegWatch() {
+  if (!checkAuth() || !checkToken()) return;
+  const long slave = server.arg("slave").toInt();
+  const long fn    = server.arg("fn").toInt();
+  const long start = server.arg("start").toInt();
+  const long count = server.arg("count").toInt();
+  if (slave < 1 || slave > 247 || fn < 1 || fn > 4 || start < 0 || start > 65535 || count < 1 || count > 65535 ||
+      !watchAdd(slave, fn, start, count))
+    return sendMessagePage(F("Lecture impossible : paramètres invalides (125 registres au plus) ou liste pleine "
+                             "(supprimez une lecture avec &times;)."), false);
+  readSlave = slave;
+  actionDone();
+}
+
+static void handleRegDel() {
+  if (!checkAuth() || !checkToken()) return;
+  watchRemove(server.arg("i").toInt());
+  actionDone();
+}
+
+static void handleBusScan() {
+  if (!checkAuth() || !checkToken()) return;
+  const long from = server.arg("from").toInt();
+  const long to   = server.arg("to").toInt();
+  if (from < 1 || to > 247 || from > to)
+    return sendMessagePage(F("Plage d'adresses invalide (de 1 à 247)."), false);
+  scanFrom = from;
+  scanTo   = to;
+  busScanStart(from, to);
+  actionDone();
+}
+
+static void handleBusStop() {
+  if (!checkAuth() || !checkToken()) return;
+  busScanStop();
+  actionDone();
+}
+
+static void handleBusClear() {
+  if (!checkAuth() || !checkToken()) return;
+  busStatsClear();
+  actionDone();
+}
+
+static void handleReboot() {
+  if (!checkAuth() || !checkToken()) return;
+  sendMessagePage(F("Redémarrage en cours..."), true,
+                  F("<script>setTimeout(function(){location.href='/'},12000)</script><p>La page se rechargera dans 12&nbsp;secondes.</p>"));
+  scheduleRestart(1000);
+}
+
+static void handleFactory() {
+  if (!checkAuth() || !checkToken()) return;
+  configDefaults(config);
+  if (!configSave()) return sendMessagePage(F("Erreur d'écriture en flash."), false);
+  sendMessagePage(F("Réglages par défaut restaurés. Redémarrage en cours..."), true);
+  scheduleRestart(1000);
+}
+
+// ---------- Mise à jour OTA ----------
+
+static bool   updateStarted = false;
+static String updateError;
+
+// Appelé pour chaque morceau du fichier reçu
+static void handleUpdateUpload() {
+  HTTPUpload& up = server.upload();
+
+  switch (up.status) {
+    case UPLOAD_FILE_START:
+      updateStarted = true;
+      updateError = "";
+      if (!isAuthenticated()) {
+        updateError = F("Non autorisé");
+      } else if (server.arg("t") != token) {
+        updateError = F("Page expirée, rechargez-la et recommencez");
+      } else {
+        Serial.printf("OTA : réception de %s\r\n", up.filename.c_str());
+        // Toute la place libre (alignée sur un secteur) : la taille exacte est vérifiée par Update.end()
+        uint32_t maxSize = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+        if (!Update.begin(maxSize, U_FLASH)) updateError = Update.getErrorString();
+      }
+      break;
+
+    case UPLOAD_FILE_WRITE:
+      if (!updateError.length() && Update.write(up.buf, up.currentSize) != up.currentSize)
+        updateError = Update.getErrorString();   // Ex. : le fichier n'est pas un firmware ESP8266
+      break;
+
+    case UPLOAD_FILE_END:
+      if (!updateError.length()) {
+        if (Update.end(true)) Serial.printf("OTA : %u octets écrits\r\n", up.totalSize);
+        else updateError = Update.getErrorString();
+      }
+      break;
+
+    case UPLOAD_FILE_ABORTED:
+      if (Update.isRunning()) Update.end();
+      updateError = F("Transfert interrompu");
+      break;
+  }
+  delay(0);
+}
+
+// Appelé une fois la requête entièrement reçue
+static void handleUpdateDone() {
+  if (!checkAuth()) {
+    if (Update.isRunning()) Update.end();
+  } else {
+    if (!updateStarted) updateError = F("Aucun fichier reçu");
+    if (updateError.length()) {
+      Serial.printf("OTA : échec (%s)\r\n", updateError.c_str());
+      if (Update.isRunning()) Update.end();
+      sendMessagePage("Échec de la mise à jour&nbsp;: " + htmlEscape(updateError) + ". L'ancien firmware est conservé.", false);
+    } else {
+      sendMessagePage(F("Mise à jour réussie. Redémarrage en cours..."), true,
+                      F("<script>setTimeout(function(){location.href='/'},15000)</script>"
+                        "<p>La page se rechargera dans 15&nbsp;secondes.</p>"));
+      scheduleRestart(1500);
+    }
+  }
+  updateStarted = false;
+  updateError = "";
+}
+
+// Recherche des réseaux en tâche de fond : la page interroge /scan jusqu'à obtenir le résultat
+// (un scan bloquant de ~2 s gèlerait le Modbus pendant ce temps).
+static void handleScan() {
+  if (!checkAuth()) return;
+  int n = WiFi.scanComplete();
+  if (server.hasArg("start") && n != WIFI_SCAN_RUNNING) {
+    WiFi.scanDelete();                            // Nouvelle recherche : pas d'anciens résultats non lus
+    n = WIFI_SCAN_FAILED;
+  }
+  if (n < 0) {                                    // Pas encore lancé ou en cours
+    if (n == WIFI_SCAN_FAILED) WiFi.scanNetworks(true);
+    server.send(202, F("application/json"), F("[]"));
+    return;
+  }
+  String json;
+  json.reserve(40 * n + 2);
+  json += '[';
+  for (int i = 0; i < n; i++) {
+    const String ssid = WiFi.SSID(i);
+    if (!ssid.length()) continue;                 // Réseau masqué
+    bool dup = false;                             // Même SSID sur plusieurs bornes
+    for (int j = 0; j < i && !dup; j++) dup = WiFi.SSID(j) == ssid;
+    if (dup) continue;
+    if (json.length() > 1) json += ',';
+    json += F("{\"ssid\":\"");
+    jsonEscapeTo(json, ssid);
+    json += F("\",\"rssi\":");
+    json += WiFi.RSSI(i);
+    json += F(",\"open\":");
+    json += WiFi.encryptionType(i) == ENC_TYPE_NONE ? F("true}") : F("false}");
+  }
+  json += ']';
+  WiFi.scanDelete();
+  server.send(200, F("application/json"), json);
+}
+
+static void handleNotFound() {
+  // Portail captif : sur l'AP, toute adresse inconnue renvoie vers la page de configuration
+  if (isApClient()) {
+    server.sendHeader(F("Location"), String(F("http://")) + netApIP().toString() + '/', true);
+    server.send(302, F("text/plain"), "");
+    return;
+  }
+  server.send(404, F("text/plain"), F("Page introuvable"));
+}
+
+// ---------- API ----------
+
+void webBegin(bool safe, const char* boot) {
+  safeMode = safe;
+  bootInfo = boot;
+  snprintf(token, sizeof(token), "%08x%08x", ESP.random(), ESP.random());
+
+  uint32_t hash = 2166136261UL;                 // FNV-1a de la date de compilation
+  for (const char* p = __DATE__ __TIME__; *p; p++) hash = (hash ^ (uint8_t)*p) * 16777619UL;
+  snprintf(assetTag, sizeof(assetTag), "%08x", hash);
+
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/s.css", HTTP_GET, [] { sendAsset("text/css", CSS); });
+  server.on("/a.js", HTTP_GET, [] { sendAsset("application/javascript", JS); });
+  server.on("/favicon.ico", HTTP_GET, [] { server.send(204); });
+  server.on("/data", HTTP_GET, handleData);
+  server.on("/save", HTTP_POST, handleSave);
+  server.on("/reboot", HTTP_POST, handleReboot);
+  server.on("/factory", HTTP_POST, handleFactory);
+  server.on("/scan", HTTP_GET, handleScan);
+  server.on("/busscan", HTTP_POST, handleBusScan);
+  server.on("/busstop", HTTP_POST, handleBusStop);
+  server.on("/busclear", HTTP_POST, handleBusClear);
+  server.on("/regwatch", HTTP_POST, handleRegWatch);
+  server.on("/regdel", HTTP_POST, handleRegDel);
+  server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.onNotFound(handleNotFound);
+  server.begin();
+}
+
+void webLoop() {
+  if (dnsActive) dns.processNextRequest();
+  server.handleClient();
+  if (restartPending && (int32_t)(millis() - restartAt) >= 0) {
+    delay(100);
+    ESP.restart();
+  }
+}
+
+void webStartCaptive(const IPAddress& apIP) {
+  dns.setErrorReplyCode(DNSReplyCode::NoError);
+  dnsActive = dns.start(53, "*", apIP);
+}
+
+void webStopCaptive() {
+  if (dnsActive) dns.stop();
+  dnsActive = false;
+}

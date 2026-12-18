@@ -1,0 +1,116 @@
+#pragma once
+// Passerelle Modbus TCP -> RTU : serveur TCP, file d'attente, suivi des équipements et des registres
+
+#include <Arduino.h>
+#include "clock.h"
+
+// Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
+#define FW_VERSION "0.8.1"
+
+// ---------- Dimensionnement (prévu pour 2 équipements sur le bus) ----------
+
+#define TCP_PORT          502
+#define TCP_MAX_CLIENTS   4     // L'ESP8266 gère 5 connexions TCP en tout : 1 reste pour la page web
+#define QUEUE_SIZE        8     // Requêtes TCP en attente du bus RS485
+#define QUEUE_MAX_WAIT_MS 3000  // Au-delà, le client a abandonné : réponse "occupé" sans interroger le bus
+#define BROADCAST_GAP_MS  100   // Silence après une diffusion (temps de traitement des esclaves)
+#define MAX_SLAVES        8     // Équipements suivis (table des équipements, résultats de recherche compris)
+#define REG_SLOTS         768   // Registres mémorisés, partagés entre les équipements : l'un peut en utiliser bien
+                                // plus que l'autre (8 octets chacun, 6 Ko). Au-delà, le plus ancien est remplacé.
+#define REG_PER_RESPONSE  125   // Registres mémorisés au plus par réponse (maximum Modbus pour une lecture)
+#define WATCH_MAX_REGS    125   // Registres au plus par lecture demandée depuis la page (bits : 128)
+#define WATCH_MAX         6     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
+#define TCP_KEEPALIVE_S   60    // Connexion TCP muette depuis 60 s : sondée, puis fermée si le client a disparu
+#define REG_AGE_MAX       43200 // Âge des registres plafonné à 12 h (horodatage sur 16 bits, voir regSeconds)
+
+void gatewayBegin();
+void gatewayLoop();
+
+// ---------- Compteurs ----------
+
+struct GatewayStats {
+  uint32_t requests;   // Requêtes TCP transmises au RTU
+  uint32_t responses;  // Réponses RTU renvoyées au client TCP
+  uint32_t timeouts;   // Pas de réponse de l'esclave RTU
+  uint32_t busy;       // Requêtes refusées : file d'attente pleine ou attente trop longue
+  uint32_t errors;     // Adresse invalide, échec d'envoi
+  uint32_t broadcasts; // Requêtes de diffusion (esclave 0)
+  uint16_t queueMax;   // Plus longue file d'attente observée
+};
+
+extern GatewayStats stats;
+uint8_t tcpClientCount();   // Connexions Modbus TCP ouvertes
+uint8_t queueLength();      // Requêtes en attente
+
+// ---------- Équipements du bus RS485 ----------
+
+enum SlaveResult : uint8_t { SR_NONE = 0, SR_OK, SR_EXCEPTION, SR_TIMEOUT };
+
+// Suivi d'un esclave RTU : rempli par les requêtes des clients TCP, la page et la recherche
+struct SlaveStats {
+  uint8_t  addr;           // Adresse RTU (0 = emplacement libre)
+  uint8_t  lastResult;     // SlaveResult de la dernière requête
+  uint8_t  lastException;  // Code de la dernière réponse en exception
+  uint16_t lastRttMs;      // Temps de réponse de la dernière réponse (ms)
+  uint32_t requests;       // Requêtes envoyées
+  uint32_t responses;      // Réponses reçues (exceptions comprises)
+  uint32_t exceptions;     // Réponses en exception (l'équipement répond mais refuse la requête)
+  uint32_t timeouts;       // Pas de réponse
+  uint32_t lastSeen;       // uptimeSec() de la dernière réponse
+  uint32_t lastUsed;       // uptimeSec() de la dernière activité (le plus ancien est remplacé si la table est pleine)
+};
+
+extern SlaveStats slaves[MAX_SLAVES];
+
+// Recherche des équipements : lecture du registre 0 à chaque adresse de la plage
+struct BusScan {
+  bool    active;
+  uint8_t first, last;  // Plage d'adresses
+  uint8_t next;         // Prochaine adresse à interroger
+  uint8_t found;        // Équipements ayant répondu
+};
+extern BusScan busScan;
+
+void busScanStart(uint8_t first, uint8_t last);
+void busScanStop();
+void busStatsClear();       // Vide la table des équipements et les registres mémorisés
+
+// ---------- Registres ----------
+
+// Valeur d'un registre (ou d'un bit) lue sur un équipement : par un client TCP (mémorisée au passage,
+// sans requête en plus) ou par une lecture demandée depuis la page. Table triée par (esclave, fonction,
+// adresse) ; quand elle est pleine, la valeur la plus anciennement lue est remplacée.
+struct RegValue {
+  uint8_t  slave;    // 0 = emplacement libre (toujours en fin de table)
+  uint8_t  fn;       // 1 bobine, 2 entrée TOR, 3 registre de maintien, 4 registre d'entrée
+  uint16_t addr;
+  uint16_t value;
+  uint16_t stamp;    // Seconde de la lecture (regSeconds()) : 8 octets par registre au lieu de 12
+};
+static_assert(sizeof(RegValue) == 8, "RegValue doit rester compacte");
+
+// Horloge des registres en secondes sur 16 bits (repasse à 0 toutes les 18 h) : l'âge par différence
+// est exact tant qu'il reste sous 18 h ; il est plafonné à REG_AGE_MAX (12 h) une fois par minute.
+inline uint16_t regSeconds() { return (uint16_t)uptimeSec(); }
+inline uint16_t regAge(const RegValue& r) { return (uint16_t)(regSeconds() - r.stamp); }
+
+extern RegValue regs[REG_SLOTS];
+extern uint16_t regCount;
+
+// Lecture demandée depuis la page : relue tant que la page est ouverte
+struct Watch {
+  uint8_t  slave;    // 0 = emplacement libre
+  uint8_t  fn;
+  uint16_t start;
+  uint16_t count;
+  uint8_t  lastResult;     // SlaveResult de la dernière lecture
+  uint8_t  lastException;
+  bool     due;            // À relire dès que le bus est libre
+};
+
+extern Watch watches[WATCH_MAX];
+
+// Ajoute une lecture ; false si la liste est pleine ou les paramètres invalides
+bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count);
+void watchRemove(uint8_t index);
+void watchRefresh();        // Relit les lectures demandées (appelé à chaque actualisation de la page)
