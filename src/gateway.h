@@ -33,6 +33,8 @@
 #define WATCH_MAX         8     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
 #define TCP_KEEPALIVE_S   60    // Connexion TCP muette depuis 60 s : sondée, puis fermée si le client a disparu
 #define REG_AGE_MAX       43200 // Âge des registres plafonné à 12 h (horodatage sur 16 bits, voir regSeconds)
+#define SLAVE_FORGET_S    300   // Adresse qui n'a jamais répondu et que plus personne n'interroge depuis 5 min
+                                // (client mal réglé, essai d'un esclave absent) : retirée de la table des équipements
 
 void gatewayBegin();
 void gatewayLoop();

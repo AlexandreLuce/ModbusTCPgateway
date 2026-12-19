@@ -262,11 +262,14 @@ set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('rp',
 set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('cr',s[15]);set('hp',d.hp+' octets');set('mb',d.mb+' octets');set('sk',d.sk+' octets');set('lp',(s[11]/1000).toFixed(1)+' ms (20 dernières s : '+(d.lr/1000).toFixed(1)+' ms)');set('ov',s[12]);set('up',dur(d.up));
 scanning=d.sc[0];
 const sc=scanning?'<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>':'';
-let h=sc+(d.dev.length?'<ul class="legend">'+d.dev.map(v=>{const t=ST[v[1]]||['muted','–'],c='var(--'+t[0]+')';
+const seen=d.dev.filter(v=>v[3]),mute=d.dev.filter(v=>!v[3]);   // Accueil : équipements qui ont déjà répondu
+let h=sc+(seen.length?'<ul class="legend">'+seen.map(v=>{const t=ST[v[1]]||['muted','–'],c='var(--'+t[0]+')';
 return'<li'+(v[1]==2?' title="L\'équipement répond mais refuse la requête : '+(EX[v[2]]||'exception')+'"':v[1]==4?' title="Des octets sont arrivés mais aucune trame valide (CRC faux) : parasites, câblage, terminaison"':'')+
 '><span class="sw" style="background:'+c+';box-shadow:0 0 8px '+c+'"></span><b>Équipement '+v[0]+'</b><small>'+t[1]+(v[1]==2?' '+hx(v[2],2):'')+'</small><span class="m">'+
 (v[4]?pc(100*v[3]/v[4]):'–')+(v[3]?' · '+v[5]+' ms':'')+' · '+(v[6]<0?'jamais vu':v[6]<2?'vu à l\'instant':'vu il y a '+ago(v[6]))+'</span></li>'}).join('')+'</ul>'
-:'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche de l\'onglet Diagnostic.</div>');
+:'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'ils répondent à un client Modbus, ou avec la recherche de l\'onglet Diagnostic.</div>')+
+(mute.length?'<div class="hint">Interrogée'+(mute.length>1?'s':'')+' sans réponse depuis le démarrage : adresse'+(mute.length>1?'s ':' ')+mute.map(v=>v[0]).join(', ')+
+' (client mal réglé ou équipement absent, détail dans l\'onglet Diagnostic). Retirée'+(mute.length>1?'s':'')+' après 5&nbsp;min sans requête.</div>':'');
 $('bus').innerHTML=h;
 const dd=$('devd');if(dd){h=sc+(d.dev.length?'<div class="scroll"><table class="num"><tr><th>Adresse</th><th>Requêtes</th><th>Réponses</th><th title="Pas de réponse valide, même après répétition : le client reçoit 0x0B">Échecs</th><th title="Dernière réponse reçue abîmée (octets reçus, CRC faux)">dont abîmées</th><th title="Lectures répétées après une réponse abîmée / réussies à la répétition">Répétées / récupérées</th><th>Temps</th></tr>'+d.dev.map(v=>
 '<tr><td><b>'+v[0]+'</b></td><td>'+v[4]+'</td><td>'+v[3]+'</td><td>'+v[7]+(v[4]&&v[7]?' <span class="neg">('+(100*v[7]/v[4]).toFixed(2)+' %)</span>':'')+'</td><td>'+v[8]+'</td><td>'+v[10]+' / '+v[11]+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td></tr>').join('')+'</table></div>'

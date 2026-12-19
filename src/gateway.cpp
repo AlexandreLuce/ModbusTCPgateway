@@ -615,8 +615,10 @@ void gatewayBegin() {
   Serial.printf_P(PSTR("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n"), (unsigned)config.baud, serialFormatName(config.serialFormat), TCP_PORT);
 }
 
-// Une fois par minute : âge des registres plafonné, pour que l'horodatage sur 16 bits (qui repasse
-// à 0 toutes les 18 h) ne fasse jamais paraître récente une valeur lue il y a longtemps
+// Une fois par minute :
+// - âge des registres plafonné, pour que l'horodatage sur 16 bits (qui repasse à 0 toutes les 18 h) ne fasse
+//   jamais paraître récente une valeur lue il y a longtemps ;
+// - adresses qui n'ont jamais répondu et que plus personne n'interroge retirées de la table des équipements.
 static void regAgeCap() {
   static uint32_t last = 0;
   const uint32_t t = uptimeSec();
@@ -625,6 +627,9 @@ static void regAgeCap() {
   const uint16_t now = regSeconds();
   for (uint16_t i = 0; i < regCount; i++)
     if (regAge(regs[i]) > REG_AGE_MAX) regs[i].stamp = now - REG_AGE_MAX;
+  for (auto& s : slaves)
+    if (s.addr && !s.responses && t - s.lastUsed >= SLAVE_FORGET_S && !(pend.active && pend.unit == s.addr))
+      memset(&s, 0, sizeof(s));
 }
 
 void gatewayLoop() {

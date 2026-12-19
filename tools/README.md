@@ -23,6 +23,9 @@ un autre client Modbus du réseau peut l'interroger en même temps.
 
 Exemple : `python tools/test_gateway.py 192.168.1.71 --unit 4 --register 20482`
 
+Les tests « esclave absent » laissent l'adresse 247 dans la table des équipements. Elle n'est pas listée
+dans l'onglet Accueil, puisqu'elle n'a jamais répondu, et la passerelle la retire 5 minutes après la dernière requête.
+
 ## Test du passage à 0 de l'horloge (fonctionnement sur plusieurs mois)
 
 `millis()` repasse à 0 tous les 49,7 jours, et l'horodatage des registres (16 bits) toutes les 18 h.
