@@ -34,73 +34,99 @@ static uint8_t scanFrom = 1, scanTo = 16;   // Dernière plage de recherche (pr�
 static uint8_t readSlave = 0;               // Dernier équipement lu depuis la page (pré-rempli)
 
 static const char CSS[] PROGMEM = R"CSS(
-:root{--bg:#0a0f1e;--card:#10182b;--card2:#141f37;--in:#0b1324;--line:#22304b;--text:#e6ebf5;--muted:#8b98b4;--acc:#38bdf8;--acc2:#818cf8;--ok:#22c55e;--warn:#f59e0b;color-scheme:dark}
+:root{--bg:#0a0f1c;--card:rgba(255,255,255,.045);--line:rgba(255,255,255,.09);--in:rgba(0,0,0,.25);--text:#e8ecf4;--muted:#8a94a8;--acc:#2dd4bf;--acc2:#38bdf8;--q1:#22c55e;--q2:#84cc16;--q3:#eab308;--q4:#f97316;--q5:#ef4444;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);min-height:100vh;
-background:radial-gradient(900px 500px at 0% -10%,rgba(56,189,248,.13),transparent 60%),radial-gradient(900px 500px at 100% 0%,rgba(129,140,248,.12),transparent 60%),var(--bg)}
-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:1200px;margin:0 auto;padding:22px 18px 8px}
-.logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;font-weight:800;color:#0a0f1e;font-size:.9em}
-h1{font-size:1.15em;margin:0;font-weight:650}.sub{color:var(--muted);font-size:.82em}
-.pill{margin-left:auto;display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:.82em;color:var(--muted)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok)}.dot.ap{background:var(--warn);box-shadow:0 0 10px var(--warn)}
-main{max-width:1200px;margin:0 auto;padding:10px 18px 36px}
-.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:16px}
-.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:18px 20px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
-.wide{grid-column:1/-1}.g2c{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}@media(min-width:760px){.g2c{grid-template-columns:1fr 1fr}}@media(min-width:1060px){.g2{grid-column:span 2}}.scroll{overflow-x:auto}
-h2{font-size:.74em;text-transform:uppercase;letter-spacing:.13em;color:var(--muted);margin:0 0 14px;font-weight:650}
-h3{font-size:.98em;margin:0 0 6px;font-weight:650}
-label{display:block;margin:12px 0 5px;font-size:.84em;color:var(--muted)}
-input,select{width:100%;padding:10px 12px;background:var(--in);border:1px solid var(--line);border-radius:10px;color:var(--text);font-size:.95em;outline:none}
-input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(56,189,248,.16)}
-button{padding:9px 15px;border:1px solid var(--line);border-radius:10px;background:#1a2542;color:var(--text);font-size:.9em;cursor:pointer;transition:border-color .15s,background .15s}
-button:hover{border-color:var(--acc);background:#1f2c4f}
-.primary{background:linear-gradient(135deg,var(--acc),var(--acc2));border:0;color:#07101f;font-weight:700;width:100%;padding:13px}
-.danger{background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.45);color:#fca5a5}
-table{width:100%;border-collapse:collapse;font-size:.9em}
-td,th{padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.05)}
-th{text-align:left;color:var(--muted);font-weight:500;font-size:.78em}
-.kv td:first-child{color:var(--muted)}.kv td:last-child{text-align:right;font-weight:550}
+html,body{margin:0}
+body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;color:var(--text);min-height:100vh;
+background:radial-gradient(1200px 600px at 10% -10%,rgba(45,212,191,.13),transparent 60%),radial-gradient(900px 500px at 110% 10%,rgba(56,189,248,.10),transparent 60%),var(--bg)}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;max-width:1040px;margin:0 auto;padding:20px 16px 0}
+.logo{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;flex:none;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 6px 24px rgba(45,212,191,.25)}
+.logo svg{width:24px;height:24px}
+h1{font-size:20px;margin:0;letter-spacing:.2px}.sub{color:var(--muted);font-size:13px}
+.pills{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:flex;align-items:center;gap:7px;padding:6px 11px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:13px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}.dot.ok{background:var(--q1);box-shadow:0 0 8px var(--q1)}.dot.warn{background:var(--q3)}.dot.bad{background:var(--q5)}
+main{max-width:1040px;margin:0 auto;padding:0 16px 32px}
+footer{text-align:center;color:var(--muted);font-size:12px;margin:28px 0 0}
+.tabs{display:flex;gap:6px;margin:22px 0 18px;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow-x:auto}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-bottom:16px}.grid>*{min-width:0}
+.hero{grid-template-columns:minmax(260px,1fr) 2fr}.g4{grid-template-columns:repeat(2,1fr);margin:0}.g2c{grid-template-columns:1fr 1fr}
+@media(max-width:780px){.hero,.g2c{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;backdrop-filter:blur(8px)}
+.wide{grid-column:1/-1}.scroll{overflow-x:auto}.top{align-items:start}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin:0 0 14px;font-weight:600}
+h3{font-size:15px;margin:0 0 6px;font-weight:600}
+.gauge{display:flex;flex-direction:column;align-items:center;text-align:center}
+.gauge svg{width:190px;height:190px}.gauge .big{font-size:34px;font-weight:700;fill:var(--text)}.gauge .small{font-size:12px;fill:var(--muted)}
+#ring{transition:stroke-dasharray .8s,stroke .8s}
+.glab{font-size:22px;font-weight:700;margin-top:6px}.note{color:var(--muted);font-size:13px;margin-top:6px}
+.metric .k{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:8px}
+.metric .v{font-size:34px;font-weight:700;margin:6px 0 2px;letter-spacing:-.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.metric .v small{font-size:15px;color:var(--muted);font-weight:500;margin-left:4px;letter-spacing:0}
+.metric .d{font-size:13px;color:var(--muted)}
+.mbar{height:6px;border-radius:6px;background:rgba(255,255,255,.07);margin-top:12px;overflow:hidden}
+.mbar i{display:block;height:100%;width:0;border-radius:6px;transition:width .8s,background .8s}
+.ico{width:18px;height:18px;opacity:.85;flex:none}
+.legend{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.legend li{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;font-size:14px;border:1px solid transparent;flex-wrap:wrap}
+.legend li:hover{background:rgba(255,255,255,.05);border-color:var(--line)}
+.legend .sw{width:12px;height:12px;border-radius:50%;flex:none}.legend small{color:var(--muted);font-size:12px;margin-left:2px}
+.legend .m{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+label{display:block;margin:12px 0 6px;font-size:13px;color:var(--muted);font-weight:600}
+input,select{width:100%;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:var(--in);color:var(--text);font:inherit;outline:none;transition:.2s}
+input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(45,212,191,.18)}
+button{border:1px solid var(--line);border-radius:11px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;color:var(--text);background:rgba(255,255,255,.07);transition:.2s}
+button:hover{filter:brightness(1.2)}button:disabled{opacity:.5;cursor:default}
+.primary{border:0;color:#06231f;background:linear-gradient(135deg,var(--acc),var(--acc2))}
+.danger{background:rgba(239,68,68,.15);color:#fca5a5;border-color:rgba(239,68,68,.35)}
+.tabs button{flex:1;min-width:max-content;border:0;background:none;color:var(--muted);font-weight:600;padding:10px 14px;border-radius:10px;filter:none}
+.tabs button:hover{color:var(--text)}.tabs button.on{background:rgba(255,255,255,.09);color:var(--text)}
+.js .tab{display:none}.js .tab.on{display:block;animation:fade .25s}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:8px 6px;border-bottom:1px solid var(--line)}
+th{text-align:left;color:var(--muted);font-weight:600;font-size:12px}
+.kv td{border:0;padding:4px 0}.kv td:first-child{color:var(--muted);padding-right:14px}.kv td:last-child{text-align:right;word-break:break-word}
 .num td,.num th{text-align:right;font-variant-numeric:tabular-nums}.num td:first-child,.num th:first-child{text-align:left}
-.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}
-.b{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.76em;font-weight:650;white-space:nowrap}
-.bok{background:rgba(34,197,94,.14);color:#86efac}.bex{background:rgba(245,158,11,.15);color:#fcd34d}.ber{background:rgba(239,68,68,.15);color:#fca5a5}
-.msg{padding:12px 15px;border-radius:12px;margin-bottom:14px;border:1px solid}
-.ok{background:rgba(34,197,94,.09);border-color:rgba(34,197,94,.35);color:#bbf7d0}.err{background:rgba(239,68,68,.09);border-color:rgba(239,68,68,.35);color:#fecaca}
-.hint{font-size:.8em;color:var(--muted);margin-top:9px}
-.row{display:flex;gap:18px}.row label{display:flex;align-items:center;gap:7px;margin:4px 0;color:var(--text);font-size:.95em}.row input{width:auto}
-.line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}.line input{width:6.5em}.line select{width:auto}.line span{color:var(--muted);font-size:.84em}
-.inline{display:inline-block;margin:0 8px 0 0}
-#nets button{display:block;width:100%;text-align:left;margin-top:6px}
-input[type=file]{padding:8px;margin-bottom:10px}progress{width:100%;height:8px;margin-top:12px;display:none;accent-color:var(--acc)}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}
+.b{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.bok{background:rgba(34,197,94,.14);color:#86efac}.bex{background:rgba(234,179,8,.15);color:#fde047}.ber{background:rgba(239,68,68,.15);color:#fca5a5}
+.msg{padding:10px 14px;border-radius:12px;margin:14px 0;font-size:14px;border:1px solid}
+.msg.ok{background:rgba(45,212,191,.1);border-color:rgba(45,212,191,.35);color:#99f6e4}.msg.err{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.35);color:#fca5a5}
+#offline{display:none;margin-top:14px;padding:10px 14px;border-radius:12px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.35);color:#fca5a5;font-size:14px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(30px);opacity:0;background:#111827;border:1px solid var(--line);padding:12px 18px;border-radius:12px;font-weight:600;transition:.3s;pointer-events:none;max-width:90vw;box-shadow:0 10px 30px rgba(0,0,0,.4);z-index:9}
+#toast.show{opacity:1;transform:translateX(-50%)}#toast.err{border-color:rgba(239,68,68,.6);color:#fca5a5}
+.hint{font-size:13px;color:var(--muted);margin-top:10px}
+.row{display:flex;gap:18px}.row label{display:flex;align-items:center;gap:8px;margin:4px 0;color:var(--text);font-weight:500;font-size:15px}.row input{width:auto}
+.line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}.line input{width:6.5em;padding:9px 11px}.line select{width:auto;padding:9px 11px}.line span{color:var(--muted);font-size:13px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}.inline{display:inline-block;margin:0}
+#nets button{display:flex;width:100%;text-align:left;margin-top:6px;background:rgba(0,0,0,.2);font-weight:600}
+.file{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px;border:1px dashed rgba(255,255,255,.18);border-radius:12px;background:rgba(0,0,0,.18);margin:12px 0}
+.file input{display:none}.file label{margin:0;padding:10px 16px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.07);color:var(--text);font-size:15px;font-weight:700;cursor:pointer}
+.file .fn{font-size:13px;color:var(--muted);word-break:break-all}
+progress{width:100%;height:10px;margin-top:12px;display:none;accent-color:var(--acc)}
 .devs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
-.dev{background:rgba(11,19,36,.7);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.dev{background:rgba(0,0,0,.2);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}
 .run{margin-top:12px}
-.dh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.dh h3{margin:0}.dh select{width:auto;padding:5px 9px;font-size:.82em}
+.dh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.dh h3{margin:0}.dh select{width:auto;padding:6px 10px;font-size:13px}
 .prof{display:grid;gap:4px 22px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));margin:8px 0 2px}
-.prof h4{font-size:.7em;text-transform:uppercase;letter-spacing:.12em;color:var(--acc);margin:10px 0 2px;font-weight:650}
-.prof td.o{color:var(--muted);font-weight:400}.run summary{font-size:.8em;color:var(--muted);padding:4px 0}.run summary b{color:var(--text);font-weight:600}
-.f{color:var(--acc);font-weight:650}.neg{color:var(--muted);font-size:.85em}
-.x{padding:1px 9px;font-size:.85em;margin-left:8px}
-.wl{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:.88em}
-.empty{color:var(--muted);font-size:.9em;padding:6px 0}
+.prof h4{font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--acc);margin:12px 0 4px;font-weight:600}
+.prof td.o{color:var(--muted)}.run summary{font-size:13px;color:var(--muted);padding:4px 0}.run summary b{color:var(--text);font-weight:600}
+.f{color:var(--acc);font-weight:600}.neg{color:var(--muted);font-size:.85em}
+.x{padding:2px 10px;margin-left:8px}
+.wl{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.empty{color:var(--muted);font-size:14px;padding:6px 0}
 a{color:var(--acc)}
-.tabs{display:flex;gap:6px;overflow-x:auto;white-space:nowrap;margin:4px 0 18px;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:14px;width:fit-content;max-width:100%}
-.tabs button{border:0;background:none;color:var(--muted);padding:8px 16px;border-radius:10px;font-weight:600}
-.tabs button:hover{color:var(--text);background:#1a2542}
-.tabs button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#07101f}
-.js .tab{display:none}.js .tab.on{display:block}
-.kpis{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:16px}
-.kpi{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:14px;padding:12px 16px}
-.kpi span{display:block;font-size:.72em;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
-.kpi b{display:block;font-size:1.45em;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
-.kpi b.w{color:var(--warn)}.kpi b.g{color:#86efac}
-.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px}
-.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{padding:5px 12px;border-radius:99px;font-size:.84em}
-.chips button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#07101f;border:0;font-weight:650}
-.fm{display:flex;align-items:center;gap:8px;margin:0;font-size:.8em}.fm select{width:auto;padding:6px 10px}
+.rbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{padding:6px 12px;border-radius:999px;font-size:13px;font-weight:600}
+.chips button.on{background:rgba(45,212,191,.16);border-color:rgba(45,212,191,.5);color:#99f6e4}
+.fm{display:flex;align-items:center;gap:8px;margin:0;font-size:13px}.fm select{width:auto;padding:7px 10px}
 details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-marker{display:none}
 details>summary:before{content:'▸';display:inline-block;width:1em;color:var(--muted);transition:transform .15s}
 details[open]>summary:before{transform:rotate(90deg)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media(max-width:480px){header{padding:14px 10px 0}main{padding:0 10px 32px}.card{padding:16px}.metric .v{font-size:28px}.pills{margin-left:0;width:100%}.gauge svg{width:160px;height:160px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 )CSS";
 
 static const char JS[] PROGMEM = R"JS(
@@ -108,7 +134,7 @@ const $=i=>document.getElementById(i),T=document.querySelector('main').dataset.t
 let tab='',tm,scanning=0,sel=+localStorage.mbsel||0,fm=localStorage.mbfm||'f',last,pv;
 const ds={};   // État ouvert/fermé des blocs repliables, conservé entre deux actualisations
 function show(n,init){if(!$('t-'+n))n=TB.length?TB[0].dataset.t:'';tab=n;
-document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+n));TB.forEach(b=>b.classList.toggle('on',b.dataset.t==n));
+document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+n));TB.forEach(b=>{b.classList.toggle('on',b.dataset.t==n);b.setAttribute('aria-selected',b.dataset.t==n)});
 if(location.hash.slice(1)!=n)history.replaceState(null,'','#'+n);if(!init)refresh()}
 if(TB.length){document.documentElement.classList.add('js');TB.forEach(b=>b.onclick=()=>show(b.dataset.t));show(location.hash.slice(1),1)}
 function upd(){const s=$('st'),c=document.querySelector('input[name=dhcp]:checked');if(s&&c)s.style.display=c.value=='1'?'none':'block'}
@@ -142,6 +168,9 @@ det=(k,def,sum,body)=>'<details data-k="'+k+'"'+((k in ds?ds[k]:def)?' open':'')
 function flt(h,l){dv.setUint16(0,h);dv.setUint16(2,l);const f=dv.getFloat32(0),a=Math.abs(f);
 if(!isFinite(f)||(!((h>>7)&255)&&f))return'';return a&&(a>=1e7||a<1e-3)?f.toExponential(3):f.toFixed(a>=1000?1:a>=10?2:4)}
 function set(i,v){const e=$(i);if(e)e.textContent=v}
+const Q=['q1','q2','q3','q4','q5'],ST={1:['q1','Répond'],2:['q3','Exception'],3:['q5','Muet'],4:['q4','Réponse abîmée']},
+fr=n=>n.toLocaleString('fr-FR'),bar=(i,p,c)=>{const e=$(i);if(e){e.style.width=Math.max(0,Math.min(100,p))+'%';e.style.background='var(--'+c+')'}};
+function toast(m,err){const t=$('toast');if(!t)return;t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(t.h);t.h=setTimeout(()=>t.className=err?'err':'',3500)}
 // ---- Profils : registres connus d'un modèle, affichés avec nom, unité et échelle (lecture seule) ----
 // g : groupes [titre, [[fonction, adresse, nom, format]]] ; fonction 0 = valeur calculée ; w : plages relues
 const MA=['Arrêt','Marche'],tC=v=>v<=-649||v>=3000?'sonde absente':(v/10).toFixed(1)+' °C',
@@ -171,19 +200,30 @@ return'<tr><td>'+n+'</td><td'+c+'>'+v+'</td></tr>'}).join('')+'</table></div>').
 function profWatch(d){d.dev.forEach(v=>{const k=v[0],p=prOf(k);if(p)p.w.forEach(([f,a,n])=>{const id=k+':'+f+':'+a+':'+n;
 if(asked[id]||d.w.some(w=>w[1]==k&&w[2]==f&&w[3]==a&&w[4]==n))return;asked[id]=1;
 post('/regwatch',{t:T,slave:k,fn:f,start:a,count:n}).then(r=>{if(!r)delete asked[id]})})})}   // Réseau coupé : redemandée
-function render(d){const s=d.st,now=Date.now();last=d;
-if(pv&&now>pv[0])set('k1',((s[0]-pv[1])*1000/(now-pv[0])).toFixed(1));pv=[now,s[0]];
-const on=d.dev.filter(v=>(v[1]==1||v[1]==2)&&v[6]>=0&&v[6]<60).length;set('k2',on+' / '+d.dev.filter(v=>v[3]).length);
+function render(d){const s=d.st,now=Date.now();
+if(last&&d.up<last.up&&!$('rb')){const b=document.createElement('div');b.id='rb';b.className='msg ok';   // Nouveau jeton : boutons à recharger
+b.innerHTML='La passerelle a redémarré. <a href="">Recharger la page</a> avant d\'utiliser un bouton ou d\'enregistrer un réglage.';
+document.querySelector('main').prepend(b)}
+last=d;
+if(pv&&now>pv[0])set('k1',((s[0]-pv[1])*1000/(now-pv[0])).toFixed(1));pv=[now,s[0]];set('k1d',fr(s[0])+' transmises depuis le démarrage');
+const mp=$('mp');if(mp){mp.textContent='Modbus · '+(s[8]?s[8]+' client'+(s[8]>1?'s':''):'aucun client');$('md').className='dot'+(s[8]?' ok':'')}
+const on=d.dev.filter(v=>(v[1]==1||v[1]==2)&&v[6]>=0&&v[6]<60).length,nd=d.dev.filter(v=>v[3]).length;
+set('k2',on);set('k2s','/ '+nd);set('k2d',!nd?'Aucun équipement vu':on==nd?'Tous répondent':nd-on+' sans réponse récente');bar('k2b',nd?100*on/nd:0,on==nd?'q1':'q3');
 const pc=x=>(x>=99.995?'100':x.toFixed(x>=99?2:1))+' %';
-const k3=$('k3');if(k3){k3.textContent=s[0]?pc(100*s[1]/s[0]):'–';k3.className=s[0]&&s[1]<.99*s[0]?'w':s[0]?'g':''}
-const k4=$('k4');if(k4){k4.textContent=d.ri+' dBm';k4.className=d.ri<-80?'w':''}
-set('k5',Math.floor(d.up/86400)+' j '+Math.floor(d.up/3600)%24+' h');
+const rg=$('ring');if(rg){const x=s[0]?100*s[1]/s[0]:0,i=x>=99.5?0:x>=98?1:x>=90?2:x>=75?3:4,c=s[0]?'var(--'+Q[i]+')':'#555',f=Math.floor(x*10)/10;
+rg.setAttribute('stroke-dasharray',3.519*x+' 352');rg.style.stroke=c;set('rv',s[0]?f==100?'100':f.toFixed(1):'–');
+const l=$('rl');l.textContent=s[0]?['Excellent','Bon','Moyen','Médiocre','Mauvais'][i]:'En attente…';l.style.color=s[0]?c:'';
+set('rn',s[0]?(s[0]>s[1]?fr(s[0]-s[1])+' sans réponse':'Aucun échec')+' sur '+fr(s[0])+' requêtes':'Aucune requête pour l\'instant')}
+if($('k4')){const r=d.ri,i=r>=-60?0:r>=-70?1:r>=-80?2:4;set('k4',r>0?'–':r);set('k4d',r>0?'Point d\'accès de secours seul':['Excellent','Bon','Moyen','','Faible'][i]);bar('k4b',r>0?0:2*(r+100),Q[i])}
+const jd=Math.floor(d.up/86400),hh=Math.floor(d.up/3600)%24,mm=Math.floor(d.up/60)%60;set('k5',jd||hh||mm);set('k5s',jd?'j '+hh+' h':hh?'h '+String(mm).padStart(2,'0'):'min');
 set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('rp',s[13]+' ('+s[14]+')');set('bz',s[3]);set('er',s[4]);set('bc',s[5]);
 set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('cr',s[15]);set('hp',d.hp+' octets');set('mb',d.mb+' octets');set('sk',d.sk+' octets');set('lp',(s[11]/1000).toFixed(1)+' ms (20 dernières s : '+(d.lr/1000).toFixed(1)+' ms)');set('ov',s[12]);set('up',dur(d.up));
 scanning=d.sc[0];
 const sc=scanning?'<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>':'';
-let h=sc+(d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réussite</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
-'<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+(v[4]?pc(100*v[3]/v[4]):'–')+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
+let h=sc+(d.dev.length?'<ul class="legend">'+d.dev.map(v=>{const t=ST[v[1]]||['muted','–'],c='var(--'+t[0]+')';
+return'<li'+(v[1]==2?' title="L\'équipement répond mais refuse la requête : '+(EX[v[2]]||'exception')+'"':v[1]==4?' title="Des octets sont arrivés mais aucune trame valide (CRC faux) : parasites, câblage, terminaison"':'')+
+'><span class="sw" style="background:'+c+';box-shadow:0 0 8px '+c+'"></span><b>Équipement '+v[0]+'</b><small>'+t[1]+(v[1]==2?' '+hx(v[2],2):'')+'</small><span class="m">'+
+(v[4]?pc(100*v[3]/v[4]):'–')+(v[3]?' · '+v[5]+' ms':'')+' · '+(v[6]<0?'jamais vu':v[6]<2?'vu à l\'instant':'vu il y a '+ago(v[6]))+'</span></li>'}).join('')+'</ul>'
 :'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche de l\'onglet Diagnostic.</div>');
 $('bus').innerHTML=h;
 const dd=$('devd');if(dd){h=sc+(d.dev.length?'<div class="scroll"><table class="num"><tr><th>Adresse</th><th>Requêtes</th><th>Réponses</th><th title="Pas de réponse valide, même après répétition : le client reçoit 0x0B">Échecs</th><th title="Dernière réponse reçue abîmée (octets reçus, CRC faux)">dont abîmées</th><th title="Lectures répétées après une réponse abîmée / réussies à la répétition">Répétées / récupérées</th><th>Temps</th></tr>'+d.dev.map(v=>
@@ -216,9 +256,20 @@ if(d.w.length)h+='<h3 style="margin-top:18px">Lectures demandées depuis cette p
 '</span><form data-ajax method="post" action="/regdel">'+tok+'<input type="hidden" name="i" value="'+w[0]+'"><button class="x" title="Ne plus lire">×</button></form></div>').join('');
 const ae=document.activeElement;if(ae&&ae.dataset&&ae.dataset.pr!=null)return;   // Liste d'affichage ouverte : pas de mise à jour
 $('regs').innerHTML=h}
-function refresh(){clearTimeout(tm);if(!$('bus'))return;fetch(tab=='reg'?'/data'+(sel?'?s='+sel:''):'/data?r=0').then(r=>{if(!r.ok)throw 0;return r.json()}).then(render).catch(()=>{}).finally(()=>tm=setTimeout(refresh,scanning?1000:2500))}
+// Liaison avec la passerelle : 2 échecs de suite (ou 8 s sans réponse chacun) et la page l'indique
+let fails=0;
+function live(ok){fails=ok?0:fails+1;const o=$('offline');if(o)o.style.display=fails>1?'block':'none'}
+// Onglet du navigateur caché : plus d'actualisation (ni de relecture des registres demandés), reprise au retour
+function refresh(){clearTimeout(tm);if(!$('bus')||document.hidden)return;const ac=new AbortController(),to=setTimeout(()=>ac.abort(),8000);
+fetch(tab=='reg'?'/data'+(sel?'?s='+sel:''):'/data?r=0',{signal:ac.signal}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{live(1);render(d)},()=>live(0))
+.finally(()=>{clearTimeout(to);clearTimeout(tm);tm=setTimeout(refresh,scanning?1000:2500)})}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 document.addEventListener('submit',e=>{const f=e.target;if(!('ajax' in f.dataset))return;e.preventDefault();
-fetch(f.action+'?j=1',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.ok?refresh():r.text().then(t=>{document.open();document.write(t);document.close()}))});
+fetch(f.action+'?j=1',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>{if(r.ok){const m=TM[new URL(f.action).pathname];if(m)toast(m);refresh();return}
+return r.text().then(t=>{const m=new DOMParser().parseFromString(t,'text/html').querySelector('.msg');toast(m?m.textContent:'Erreur '+r.status,1)})})
+.catch(()=>toast('Erreur de communication avec la passerelle',1))});
+const TM={'/busscan':'Recherche lancée','/busstop':'Recherche arrêtée','/busclear':'Statistiques et registres effacés','/regwatch':'Lecture ajoutée','/regdel':'Lecture retirée'};
+document.addEventListener('change',e=>{if(e.target.type=='file')set('fn',e.target.files.length?e.target.files[0].name:'Aucun fichier sélectionné')});
 document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.pr;if(k==null)return;const o=prOf(k);
 if(e.target.value)localStorage['mbpr'+k]=e.target.value;else delete localStorage['mbpr'+k];
 if(o&&last&&last.w)last.w.filter(w=>w[1]==k&&o.w.some(([f,a,n])=>w[2]==f&&w[3]==a&&w[4]==n)).forEach(w=>post('/regdel',{t:T,i:w[0]}));
@@ -303,18 +354,32 @@ static void pageHeader(String& h) {
          "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\">"
          "<title>Passerelle Modbus</title><link rel=\"stylesheet\" href=\"/s.css?v=");
   h += assetTag;
-  h += F("\"></head><body><header><div class=\"logo\">MB</div><div><h1>Passerelle Modbus</h1>"
-         "<div class=\"sub\">TCP &#8644; RTU &middot; v" FW_VERSION "</div></div><span class=\"pill\"><span class=\"dot");
-  if (!netConnected()) h += F(" ap");
-  h += F("\"></span>");
-  h += netConnected() ? WiFi.localIP().toString() : String(F("AP de secours ")) + netApIP().toString();
-  h += F("</span></header><main data-t=\"");
+  h += F("\"></head><body><header><div class=\"logo\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#06231f\" "
+         "stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h15l-4-4\"/><path d=\"M20 16H5l4 4\"/></svg></div>"
+         "<div><h1>Passerelle Modbus</h1><div class=\"sub\">");
+  h += netConnected() ? WiFi.localIP().toString() : netApIP().toString();
+  h += F(" &middot; TCP &#8644; RTU</div></div><div class=\"pills\"><div class=\"pill\"><span class=\"dot ");
+  if (netConnected()) {
+    h += F("ok\"></span>");
+    h += htmlEscape(WiFi.SSID());
+  } else {
+    h += F("warn\"></span>AP de secours");
+  }
+  h += F("</div><div class=\"pill\"><span id=\"md\" class=\"dot");   // Clients Modbus TCP (mis à jour par la page)
+  const uint8_t n = safeMode ? 0 : tcpClientCount();
+  if (n) h += F(" ok");
+  h += F("\"></span><span id=\"mp\">Modbus &middot; ");
+  if (safeMode) h += F("désactivé");
+  else if (!n) h += F("aucun client");
+  else { h += n; h += n > 1 ? F(" clients") : F(" client"); }
+  h += F("</span></div></div></header><main data-t=\"");
   h += token;
   h += F("\">");
 }
 
 static void pageFooter(String& h) {
-  h += F("<script src=\"/a.js?v=");
+  h += F("<footer>Passerelle Modbus TCP &#8644; RTU &middot; v" FW_VERSION " &middot; ESP8266 + RS485</footer>"
+         "<div id=\"toast\" role=\"status\"></div><script src=\"/a.js?v=");
   h += assetTag;
   h += F("\"></script></main></body></html>");
 }
@@ -449,17 +514,38 @@ static void handleRoot() {
   watchRefresh();   // Lectures demandées depuis la page : valeurs fraîches
 
   // Onglets (affichés par le navigateur : la page reste une seule requête)
-  h += F("<nav class=\"tabs\"><button data-t=\"etat\">Accueil</button><button data-t=\"reg\">Registres</button>"
-         "<button data-t=\"diag\">Diagnostic</button><button data-t=\"cfg\">Réglages</button></nav>");
+  h += F("<div id=\"offline\">Passerelle injoignable &mdash; nouvelle tentative&hellip;</div>"
+         "<nav class=\"tabs\" role=\"tablist\"><button role=\"tab\" data-t=\"etat\">Accueil</button><button role=\"tab\" data-t=\"reg\">Registres</button>"
+         "<button role=\"tab\" data-t=\"diag\">Diagnostic</button><button role=\"tab\" data-t=\"cfg\">Réglages</button></nav>");
 
   // Accueil : l'essentiel, mis à jour en direct
-  h += F("<div class=\"tab\" id=\"t-etat\"><div class=\"kpis\">"
-         "<div class=\"kpi\"><span>Requêtes / s</span><b id=\"k1\">&ndash;</b></div>"
-         "<div class=\"kpi\"><span>Équipements en ligne</span><b id=\"k2\">&ndash;</b></div>"
-         "<div class=\"kpi\"><span>Réussite</span><b id=\"k3\">&ndash;</b></div>"
-         "<div class=\"kpi\"><span>Signal Wi-Fi</span><b id=\"k4\">&ndash;</b></div>"
-         "<div class=\"kpi\"><span>En marche depuis</span><b id=\"k5\">&ndash;</b></div></div>"
-         "<div class=\"grid\"><section class=\"card g2\"><h2>Équipements RS485</h2>"
+  h += F("<div class=\"tab\" id=\"t-etat\"><div class=\"grid hero\"><section class=\"card gauge\"><h2>Réussite des requêtes</h2>"
+         "<svg viewBox=\"0 0 140 140\" aria-hidden=\"true\"><circle cx=\"70\" cy=\"70\" r=\"56\" fill=\"none\" stroke=\"rgba(255,255,255,.07)\" stroke-width=\"12\"/>"
+         "<circle id=\"ring\" cx=\"70\" cy=\"70\" r=\"56\" fill=\"none\" stroke=\"#555\" stroke-width=\"12\" stroke-linecap=\"round\" "
+         "stroke-dasharray=\"0 352\" transform=\"rotate(-90 70 70)\"/>"
+         "<text x=\"70\" y=\"78\" text-anchor=\"middle\" class=\"big\" id=\"rv\">&ndash;</text>"
+         "<text x=\"70\" y=\"100\" text-anchor=\"middle\" class=\"small\">%</text></svg>"
+         "<div class=\"glab\" id=\"rl\">En attente&hellip;</div><div class=\"note\" id=\"rn\">&nbsp;</div></section>"
+         "<div class=\"grid g4\">"
+         "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\">"
+         "<rect x=\"3\" y=\"4\" width=\"18\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"13\" width=\"18\" height=\"7\" rx=\"2\"/><path d=\"M7 7.5h.01M7 16.5h.01\"/></svg>"
+         "Équipements en ligne</div><div class=\"v\"><span id=\"k2\">&ndash;</span><small id=\"k2s\"></small></div>"
+         "<div class=\"d\" id=\"k2d\">&nbsp;</div><div class=\"mbar\"><i id=\"k2b\"></i></div></div>"
+         "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\">"
+         "<path d=\"M2 8.8a15 15 0 0 1 20 0M5 12.4a10 10 0 0 1 14 0M8.5 15.9a5 5 0 0 1 7 0M12 19.5h.01\"/></svg>"
+         "Signal Wi-Fi</div><div class=\"v\"><span id=\"k4\">&ndash;</span><small>dBm</small></div>"
+         "<div class=\"d\" id=\"k4d\">&nbsp;</div><div class=\"mbar\"><i id=\"k4b\"></i></div></div>"
+         "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+         "<path d=\"M3 12h4l3-8 4 16 3-8h4\"/></svg>"
+         "Requêtes Modbus</div><div class=\"v\"><span id=\"k1\">&ndash;</span><small>/ s</small></div>"
+         "<div class=\"d\" id=\"k1d\">&nbsp;</div></div>"
+         "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\">"
+         "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>"
+         "En marche depuis</div><div class=\"v\"><span id=\"k5\">&ndash;</span><small id=\"k5s\"></small></div>"
+         "<div class=\"d\">Démarrage&nbsp;: ");
+  h += bootInfo;
+  h += F("</div></div></div></div>"
+         "<div class=\"grid g2c\"><section class=\"card\"><h2>Équipements RS485</h2>"
          "<div id=\"bus\"><div class=\"empty\">Chargement&hellip;</div></div></section>"
          "<section class=\"card\"><h2>Connexion</h2><table class=\"kv\">");
   if (netConnected()) {
@@ -519,7 +605,7 @@ static void handleRoot() {
   for (uint16_t i = 0; i < regCount; i++)
     if (regs[i].slave == slave && regs[i].fn == 3) { firstReg = regs[i].addr; break; }
   h += F("<div class=\"tab\" id=\"t-reg\"><section class=\"card\" style=\"margin-bottom:16px\"><h2>Registres</h2>"
-         "<div class=\"bar\"><div id=\"chips\" class=\"chips\"></div><label class=\"fm\">Paires de registres "
+         "<div class=\"rbar\"><div id=\"chips\" class=\"chips\"></div><label class=\"fm\">Paires de registres "
          "<select id=\"fm\"><option value=\"f\">Float32</option><option value=\"fr\">Float32, mots inversés</option>"
          "<option value=\"u\">Entier 32 bits</option><option value=\"s\">Entier 32 bits signé</option></select></label></div>"
          "<div id=\"regs\"><div class=\"empty\">Chargement&hellip;</div></div>"
@@ -542,7 +628,7 @@ static void handleRoot() {
   flush(h);
 
   // Configuration
-  h += F("<div class=\"tab\" id=\"t-cfg\"><form method=\"post\" action=\"/save\" class=\"grid\">");
+  h += F("<div class=\"tab\" id=\"t-cfg\"><form method=\"post\" action=\"/save\" class=\"grid g2c\">");
   tokenField(h);
   h += F("<section class=\"card\"><h2>Wi-Fi</h2>"
          "<label>Réseau (SSID)</label><input name=\"ssid\" maxlength=\"32\" value=\"");
@@ -605,24 +691,28 @@ static void handleRoot() {
 // Mise à jour OTA et maintenance (aussi sur la page du mode sans échec)
 static void otaAndMaintenance(String& h) {
   // Mise à jour OTA (jeton dans l'URL : il doit être lu avant la réception du fichier)
-  h += F("<div class=\"grid\"><section class=\"card\"><h2>Mise à jour du firmware</h2>"
+  h += F("<div class=\"grid g2c top\"><section class=\"card\"><h2>Mise à jour du firmware (OTA)</h2>"
          "<form method=\"post\" action=\"/update?t=");
   h += token;
   h += F("\" enctype=\"multipart/form-data\" onsubmit=\"return upl(this)\">"
-         "<input type=\"file\" name=\"firmware\" accept=\".bin,.gz\"><button>Installer</button>"
-         "<progress id=\"pr\" max=\"100\" value=\"0\"></progress><div class=\"hint\" id=\"pt\">Fichier <b>firmware.bin</b> (ou .bin.gz) généré par PlatformIO. "
-         "Actuel&nbsp;: ");
+         "<div class=\"hint\">Fichier <b>firmware.bin</b> ou <b>firmware.bin.gz</b> d'une "
+         "<a href=\"https://github.com/AlexandreLuce/ModbusTCPgateway/releases/latest\" target=\"_blank\" rel=\"noopener\">release</a>, "
+         "ou généré par PlatformIO. La configuration est conservée.</div>"
+         "<div class=\"file\"><label for=\"fw\">Choisir un fichier&hellip;</label><input type=\"file\" id=\"fw\" name=\"firmware\" accept=\".bin,.gz\">"
+         "<span class=\"fn\" id=\"fn\">Aucun fichier sélectionné</span></div>"
+         "<div class=\"actions\"><button class=\"primary\">Installer la mise à jour</button></div>"
+         "<progress id=\"pr\" max=\"100\" value=\"0\"></progress><div class=\"hint\" id=\"pt\">Firmware actuel&nbsp;: ");
   h += ESP.getSketchSize() / 1024;
   h += F("&nbsp;Ko, place disponible&nbsp;: ");
   h += ESP.getFreeSketchSpace() / 1024;
-  h += F("&nbsp;Ko. La configuration est conservée.</div></form></section>");
+  h += F("&nbsp;Ko.</div></form></section>");
 
-  h += F("<section class=\"card\"><h2>Maintenance</h2><form class=\"inline\" method=\"post\" action=\"/reboot\">");
+  h += F("<section class=\"card\"><h2>Maintenance</h2><div class=\"actions\"><form class=\"inline\" method=\"post\" action=\"/reboot\">");
   tokenField(h);
   h += F("<button>Redémarrer</button></form>"
          "<form class=\"inline\" method=\"post\" action=\"/factory\" onsubmit=\"return confirm('Revenir aux réglages par défaut ?')\">");
   tokenField(h);
-  h += F("<button class=\"danger\">Réglages par défaut</button></form></section></div>");
+  h += F("<button class=\"danger\">Réglages par défaut</button></form></div></section></div>");
 }
 
 // Données en direct pour la page (JSON compact, voir render() dans le JS) :

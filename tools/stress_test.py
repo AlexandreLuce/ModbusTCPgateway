@@ -214,6 +214,8 @@ def run_phase(name, minutes, workers=()):
     phase_times.append((name, t0, time.time()))
 
 
+# Version installée sur la carte (pas celle du code source, qui a pu changer depuis)
+fw = (gw.page().get("firmware") or "").strip().lstrip("v").split(" ")[0] or firmware_version()
 started = time.time()
 th_mon = threading.Thread(target=monitor, daemon=True); th_mon.start()
 up0 = gw.data()["up"]
@@ -308,7 +310,7 @@ if trend is not None:
 code = gw.summary()
 
 if a.json:
-    out = dict(firmware=firmware_version(), ip=a.ip, unit=a.unit, registers="%d-%d" % (a.start, a.start + a.count - 1),
+    out = dict(firmware=fw, ip=a.ip, unit=a.unit, registers="%d-%d" % (a.start, a.start + a.count - 1),
                started=time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(started)), duration_min=round((ended - started) / 60, 1),
                phases=phases, checks=checks, samples=samples, heap_trend_per_hour=trend,
                incidents=[dict(i, label=INCIDENT_KINDS[i["kind"]]) for i in incidents])

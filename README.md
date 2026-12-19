@@ -5,6 +5,8 @@
 Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP par le Wi-Fi et les transmet
 à des équipements Modbus RTU sur un bus RS485.
 
+<p align="center"><img src="docs/img/interface-accueil.png" alt="Page d'accueil de l'interface web : réussite des requêtes, équipements en ligne, signal Wi-Fi, équipements RS485 et connexion" width="820"></p>
+
 - **Serveur Modbus TCP** sur le port 502 : 4 connexions simultanées (même depuis une seule IP).
   Les requêtes attendent dans une file de 8, et chaque réponse repart sur la connexion d'origine.
   Quand les 4 emplacements sont pris, une connexion inactive depuis plus de 30 s cède sa place ;
@@ -16,7 +18,7 @@ Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP 
   `0x0B` si l'esclave ne répond pas, `0x06` si la passerelle est occupée, `0x0A` pour une adresse invalide,
   `0x05` après une diffusion.
 - **Page web**, en quatre onglets :
-  - *Accueil* : indicateurs en direct, équipements du bus, connexion ;
+  - *Accueil* : réussite des requêtes, équipements en ligne, signal Wi-Fi, débit, équipements du bus, connexion ;
   - *Registres* : valeurs lues par les clients (affichage par équipement, paires en Float32 ou entiers 32 bits)
     et lecture à la demande. Pour une PAC LG Therma V (RS485 intégré, 9600 8N1), le choix « PAC LG Therma V »
     en haut de la fiche de l'équipement affiche les valeurs avec leur nom et leur unité : fonctionnement, eau,
@@ -28,7 +30,8 @@ Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP 
 
   Les pages sont envoyées par morceaux qui tiennent dans le petit tampon TCP de l'ESP8266 (1 Ko). En attendant
   que le navigateur accuse réception, la passerelle continue de servir le bus et les clients Modbus TCP :
-  une page lente ou un paquet Wi-Fi perdu ne les retarde plus.
+  une page lente ou un paquet Wi-Fi perdu ne les retarde plus. La page signale une passerelle injoignable
+  ou redémarrée, et s'arrête d'actualiser quand son onglet est caché.
 - **Conçue pour fonctionner sans surveillance**. La passerelle n'utilise que des durées calculées par différence,
   si bien qu'elle continue de fonctionner quand `millis()` repasse à 0 au bout de 49,7 jours, et ses compteurs
   sont sur 64 bits. Elle comporte aussi :
@@ -37,14 +40,37 @@ Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP 
   - un redémarrage automatique si la mémoire reste fragmentée pendant 5 minutes ;
   - le keep-alive TCP, qui libère les connexions des clients disparus.
 
+## Interface web
+
+Même présentation que [MqttAirQSensor](https://github.com/AlexandreLuce/MqttAirQSensor), adaptée au téléphone.
+La page ne charge rien depuis Internet. Sur le réseau local, elle demande l'utilisateur `admin` et le mot de passe
+administrateur.
+
+| Accueil | Registres d'une PAC LG Therma V |
+|---|---|
+| <img src="docs/img/interface-accueil.png" alt="Onglet Accueil" width="400"> | <img src="docs/img/interface-pac-lg.png" alt="Onglet Registres : valeurs de la PAC LG Therma V avec leur nom et leur unité" width="400"> |
+
 ## Matériel
 
-| ESP8266 (D1 mini Pro) | Module RS485 (MAX485 à contrôle automatique du sens) |
+Il faut un module RS485 à contrôle automatique du sens : le firmware ne pilote pas de broche DE/RE.
+
+**Module alimenté en 3,3 V** (MAX3485, ou module « 3,3–5 V » alimenté en 3,3 V) : câblage direct.
+
+| ESP8266 (D1 mini Pro) | Module RS485 |
 |---|---|
 | D6 (GPIO12) | RO / RX |
 | D5 (GPIO14) | DI / TX |
-| 3V3 ou 5V selon le module | VCC |
+| 3V3 | VCC |
 | GND | GND |
+
+**Module alimenté en 5 V** (MAX485) : sa sortie RO est en 5 V, alors que les entrées de l'ESP8266 sont prévues
+pour 3,3 V. Passez par un convertisseur de niveaux bidirectionnel (BSS138, 3,3 V ↔ 5 V), qui protège D6 :
+
+![Câblage avec convertisseur de niveaux : D5 et D6 vers LV1 et LV2, HV1 et HV2 vers DI et RO du module RS485 alimenté en 5 V, bus A/B vers l'équipement](docs/cablage-convertisseur-niveaux.svg)
+
+Sur le bus, reliez A+ et B− en paire torsadée, avec une résistance de 120 Ω entre A et B à chaque extrémité
+(souvent un cavalier sur le module). Le nom des broches varie : sur certains modules, l'entrée DI est marquée
+TXD et se relie au TX de la carte (D5).
 
 La flash fait 4 Mo : `platformio.ini` utilise `eagle.flash.4m2m.ld`, qui est nécessaire à l'OTA.
 
