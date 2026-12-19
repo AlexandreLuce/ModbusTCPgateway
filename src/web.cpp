@@ -123,6 +123,9 @@ progress{width:100%;height:10px;margin-top:12px;display:none;accent-color:var(--
 .prof td.o{color:var(--muted)}.run summary{font-size:13px;color:var(--muted);padding:4px 0}.run summary b{color:var(--text);font-weight:600}
 .f{color:var(--acc);font-weight:600}.neg{color:var(--muted);font-size:.85em}
 .x{padding:2px 10px;margin-left:8px}
+.ed{padding:1px 9px;margin-left:8px;font-size:12px;font-weight:600;border-radius:8px}
+.edf{display:inline-flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}.edf input,.edf select{width:auto;max-width:13em;padding:5px 8px;font-size:13px}
+.edf input{width:6.5em}.edf button{padding:5px 10px;font-size:13px}.edf small{color:var(--muted)}
 .wl{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 .empty{color:var(--muted);font-size:14px;padding:6px 0}
 a{color:var(--acc)}
@@ -180,28 +183,33 @@ function set(i,v){const e=$(i);if(e)e.textContent=v}
 const Q=['q1','q2','q3','q4','q5'],ST={1:['q1','Répond'],2:['q3','Exception'],3:['q5','Muet'],4:['q4','Réponse abîmée']},
 fr=n=>n.toLocaleString('fr-FR'),bar=(i,p,c)=>{const e=$(i);if(e){e.style.width=Math.max(0,Math.min(100,p))+'%';e.style.background='var(--'+c+')'}};
 function toast(m,err){const t=$('toast');if(!t)return;t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(t.h);t.h=setTimeout(()=>t.className=err?'err':'',3500)}
-// ---- Profils : registres connus d'un modèle, affichés avec nom, unité et échelle (lecture seule) ----
-// g : groupes [titre, [[fonction, adresse, nom, format]]] ; fonction 0 = valeur calculée ; w : plages relues
+// ---- Profils : registres connus d'un modèle, affichés avec nom, unité et échelle ----
+// g : groupes [titre, [[fonction, adresse, nom, format, réglage, options]]] ; fonction 0 = valeur calculée ;
+// w : plages relues ; gap : silence minimal entre deux requêtes vers l'équipement (ms).
+// Réglage (bobine ou registre de maintien modifiable depuis la page) : 1 = choix parmi les libellés du format,
+// NUM(min, max, échelle, décimales, unité, pas) = valeur saisie. Options : wf (fonction d'écriture, 6 par défaut,
+// 5 pour une bobine), warn (avertissement ajouté à la confirmation).
 // Format : fonction (valeur du registre), tableau ou objet (libellés), SC(échelle, décimales, unité), ou sur
 // 2 registres, mot de poids fort d'abord : FL(unité, décimales) en Float32, I32(échelle, décimales, unité) en
 // entier signé 32 bits
 const FL=(u,d)=>({w2:'f',u,d}),I32=(k,d,u)=>({w2:'i',k,d,u}),SC=(k,d,u)=>v=>(v*k).toFixed(d)+(u?' '+u:''),
+NUM=(min,max,k,d,u,st)=>({t:'n',min,max,k,d,u,st:st||k}),HR=v=>v+' h',
 MA=['Arrêt','Marche'],tC=v=>v<=-649||v>=3000?'sonde absente':(v/10).toFixed(1)+' °C',
 PR={lg:{n:'PAC LG Therma V',w:[[1,0,4],[2,0,17],[3,0,10],[4,0,14],[4,16,9]],
-h:"D'après la table Modbus LG des Therma V à RS485 intégré (9600 8N1). Valeurs relues toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans la PAC.",g:[
-['Fonctionnement',[[1,0,'Chauffage / rafraîchissement',MA],[3,0,'Mode demandé',{0:'Rafraîchissement',3:'Auto',4:'Chauffage'}],
+h:"D'après la table Modbus LG des Therma V à RS485 intégré (9600 8N1). Valeurs relues toutes les 2,5 s tant que cette page est ouverte. Les réglages suivis de « Modifier » s'écrivent dans la PAC après confirmation ; elle refuse une consigne hors de ses limites d'installation.",g:[
+['Fonctionnement',[[1,0,'Chauffage / rafraîchissement',MA,1],[3,0,'Mode demandé',{0:'Rafraîchissement',3:'Auto',4:'Chauffage'},1],
 [4,1,'Groupe extérieur',["À l'arrêt",'Rafraîchit','Chauffe']],[2,3,'Compresseur',MA],[2,1,'Circulateur',MA],[2,4,'Dégivrage',['Non','En cours']],
-[2,10,'Appoint électrique 1',MA],[2,11,'Appoint électrique 2',MA],[1,2,'Mode silencieux',MA],[4,0,'Défaut',v=>v?'CH'+String(v).padStart(2,'0'):'Aucun']]],
+[2,10,'Appoint électrique 1',MA],[2,11,'Appoint électrique 2',MA],[1,2,'Mode silencieux',MA,1],[4,0,'Défaut',v=>v?'CH'+String(v).padStart(2,'0'):'Aucun']]],
 ['Eau',[[4,3,'Départ (sortie PAC)',tC],[4,2,'Retour (entrée PAC)',tC],[4,8,'Débit',v=>(v/10).toFixed(1)+' L/min'],
 [0,0,'Puissance thermique (calculée)',g=>{const q=g(4,8),o=g(4,3),i=g(4,2);return q&&o&&i&&o[0]>-649&&i[0]>-649?(q[0]/600*4.186*(o[0]-i[0])/10).toFixed(1)+' kW':'–'}],
 [4,12,'Extérieur',tC],[4,7,'Ambiance circuit 1',tC],[4,5,'Ballon eau chaude',tC]]],
-['Consignes',[[3,1,'Régulation sur',['Température de départ','Température de retour',"Température d'ambiance"]],[3,2,'Consigne circuit 1',tC],
-[1,1,'Eau chaude sanitaire',MA],[3,8,'Consigne eau chaude',tC]]],
+['Consignes',[[3,1,'Régulation sur',['Température de départ','Température de retour',"Température d'ambiance"]],[3,2,'Consigne circuit 1',tC,NUM(5,65,.1,1,'°C',.5)],
+[1,1,'Eau chaude sanitaire',MA,1],[3,8,'Consigne eau chaude',tC,NUM(30,80,.1,1,'°C',.5)]]],
 ['Circuit frigorifique',[[4,24,'Compresseur',v=>v+' Hz ('+v*60+' tr/min)'],[4,22,'Haute pression',v=>(v/100).toFixed(2)+' bar'],
 [4,23,'Basse pression',v=>(v/100).toFixed(2)+' bar'],[4,19,'Refoulement',tC],[4,18,'Aspiration',tC],[4,16,'Liquide',tC],
 [4,20,'Entrée évaporateur',tC],[4,21,'Sortie évaporateur',tC]]]]},
-wago:{n:'Compteur WAGO 879-3020',w:[[3,20482,30],[3,20512,24],[3,24576,38]],
-h:"D'après le manuel WAGO 4PU / 4PS (879-3000, 879-3020) : valeurs Float32, mot de poids fort d'abord, lues par la fonction 03 (registres 0x5002 et 0x6000 et suivants). Réglages d'usine du compteur : adresse 1, 9600 bauds, parité paire. Valeurs relues toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans le compteur.",g:[
+wago:{n:'Compteur WAGO 879-3020',w:[[3,20482,30],[3,20512,24],[3,24576,73],[3,16384,52]],
+h:"D'après le manuel WAGO 4PU / 4PS (879-3000, 879-3020) : valeurs Float32, mot de poids fort d'abord, lues par la fonction 03 (registres 0x5002 et 0x6000 et suivants). Réglages d'usine du compteur : adresse 1, 9600 bauds, parité paire. Valeurs relues toutes les 2,5 s tant que cette page est ouverte. Tarif, écran et codes OBIS se modifient après confirmation ; la liaison (adresse, vitesse, parité) reste en lecture seule, car la changer rendrait le compteur injoignable.",g:[
 ['Tensions',[[3,20482,'L1 – N',FL('V',1)],[3,20484,'L2 – N',FL('V',1)],[3,20486,'L3 – N',FL('V',1)],[3,20530,'L1 – L2',FL('V',1)],
 [3,20534,'L2 – L3',FL('V',1)],[3,20532,'L1 – L3',FL('V',1)],[3,20488,'Fréquence',FL('Hz',2)]]],
 ['Courants',[[3,20492,'L1',FL('A',2)],[3,20494,'L2',FL('A',2)],[3,20496,'L3',FL('A',2)],[3,20522,'Facteur de puissance',FL('',3)],
@@ -209,9 +217,13 @@ h:"D'après le manuel WAGO 4PU / 4PS (879-3000, 879-3020) : valeurs Float32, mot
 ['Puissances',[[3,20498,'Active totale',FL('kW',3)],[3,20500,'Active L1',FL('kW',3)],[3,20502,'Active L2',FL('kW',3)],[3,20504,'Active L3',FL('kW',3)],
 [3,20506,'Réactive totale',FL('kvar',3)],[3,20514,'Apparente totale',FL('kVA',3)]]],
 ['Énergies',[[3,24576,'Bilan (import − export)',FL('kWh',2)],[3,24588,'Consommée (import)',FL('kWh',2)],[3,24600,'Injectée (export)',FL('kWh',2)],
-[3,24578,'Tarif 1',FL('kWh',2)],[3,24580,'Tarif 2',FL('kWh',2)],[3,24612,'Réactive totale',FL('kvarh',2)]]]]},
-growatt:{n:'Growatt SPF 6000 ES Plus',w:[[4,0,89]],
-h:"D'après le protocole Growatt OffGrid Modbus RS485/RS232 RTU V0.14 des onduleurs hors réseau SPF : registres d'entrée (fonction 04), 9600 bauds 8N1. Le protocole demande au moins 850 ms entre deux requêtes : la fiche lit les registres 0 à 88 en une seule requête, toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans l'onduleur.",g:[
+[3,24578,'Tarif 1',FL('kWh',2)],[3,24580,'Tarif 2',FL('kWh',2)],[3,24612,'Réactive totale',FL('kvarh',2)]]],
+['Réglages',[[3,24648,'Tarif actif',{1:'T1',2:'T2',3:'T3',4:'T4'},1,{warn:"L'énergie mesurée s'ajoutera au compteur de ce tarif. Si le tarif est commuté par les bornes 10 et 11 du compteur, n'utilisez pas ce réglage."}],
+[3,16434,'Écran',{0:'Normal',1:'Retourné (180°)'},1],[3,16435,"Codes OBIS à l'écran",{0:'Masqués',1:'Affichés'},1],
+[3,16387,'Adresse Modbus',v=>v],[3,16388,'Vitesse',{1:'300',2:'600',3:'1200',4:'2400',5:'4800',6:'9600',7:'19200',8:'38400',9:'57600',10:'115200'}],
+[3,16401,'Parité',{1:'Paire',2:'Aucune',3:'Impaire'}]]]]},
+growatt:{n:'Growatt SPF 6000 ES Plus',w:[[4,0,45],[4,45,44],[3,0,45]],gap:1000,
+h:"D'après le protocole Growatt OffGrid Modbus RS485/RS232 RTU V0.14 des onduleurs hors réseau SPF : registres d'entrée (fonction 04) et de maintien (03), 9600 bauds 8N1. Le protocole demande au moins 850 ms entre deux requêtes et 45 registres au plus par requête : la fiche lit en trois requêtes, espacées d'une seconde. Les réglages se modifient après confirmation (fonction 06) ; Growatt recommande de suivre les préconisations du fabricant pour tout réglage. Paramètres de batterie, liaison et remises à zéro : non proposés.",g:[
 ['Fonctionnement',[[4,0,'État',{0:'Veille',1:'Décharge PV et réseau',2:'Décharge',3:'Défaut',4:'Mise à jour',5:'Charge PV',6:'Charge réseau',7:'Charge PV et réseau',
 8:'Charge PV et réseau, bypass',9:'Charge PV et bypass',10:'Charge réseau et bypass',11:'Bypass',12:'Charge PV et décharge'}],
 [4,40,'Défaut',v=>v?'Code '+v:'Aucun'],[4,41,'Avertissement',v=>v?'Code '+v:'Aucun'],[4,27,'Charge de la sortie',SC(.1,1,'%')],
@@ -225,27 +237,62 @@ h:"D'après le protocole Growatt OffGrid Modbus RS485/RS232 RTU V0.14 des ondule
 [4,9,'Sortie : puissance active',I32(.1,0,'W')],[4,11,'Sortie : puissance apparente',I32(.1,0,'VA')],[4,34,'Sortie : courant',SC(.1,1,'A')]]],
 ['Énergies',[[4,85,'Consommée en sortie, jour',I32(.1,1,'kWh')],[4,87,'Consommée en sortie, total',I32(.1,1,'kWh')],[4,56,'Charge par le réseau, jour',I32(.1,1,'kWh')],
 [4,58,'Charge par le réseau, total',I32(.1,1,'kWh')],[4,60,'Décharge batterie, jour',I32(.1,1,'kWh')],[4,62,'Décharge batterie, total',I32(.1,1,'kWh')],
-[4,64,'Sortie alimentée par le réseau, jour',I32(.1,1,'kWh')],[4,66,'Sortie alimentée par le réseau, total',I32(.1,1,'kWh')]]]]}},
+[4,64,'Sortie alimentée par le réseau, jour',I32(.1,1,'kWh')],[4,66,'Sortie alimentée par le réseau, total',I32(.1,1,'kWh')]]],
+['Réglages',[[3,1,'Priorité de la sortie',{0:"Batterie d'abord",1:"Solaire d'abord",2:"Réseau d'abord",3:"Solaire et réseau d'abord"},1],
+[3,2,'Source de charge',{0:"Solaire d'abord",1:'Solaire et réseau',2:'Solaire seul'},1],
+[3,3,'Sortie sur le réseau : début',HR,NUM(0,23,1,0,'h')],[3,4,'Sortie sur le réseau : fin',HR,NUM(0,23,1,0,'h')],
+[3,5,'Charge par le réseau : début',HR,NUM(0,23,1,0,'h')],[3,6,'Charge par le réseau : fin',HR,NUM(0,23,1,0,'h')],
+[3,8,'Entrée AC',{0:'APL, 90 à 280 V',1:'UPS, 170 à 280 V',2:'Groupe électrogène'},1],
+[3,20,'Redémarrage après surcharge',{0:'Oui',1:'Non',2:'Bascule sur le réseau'},1],[3,21,'Redémarrage après surchauffe',{0:'Oui',1:'Non'},1],
+[3,22,'Buzzer',{0:'Désactivé',1:'Activé'},1],
+[3,34,'Courant de charge maximal',SC(1,0,'A'),NUM(0,180,1,0,'A'),{warn:'Ne dépassez pas le courant de charge admis par la batterie.'}],
+[3,38,'Courant de charge maximal par le réseau',SC(1,0,'A'),NUM(0,100,1,0,'A'),{warn:'Ne dépassez pas le courant de charge admis par la batterie.'}]]]]}},
 asked={},prOf=k=>PR[localStorage['mbpr'+k]];
+let ED=null,PW=null;   // Réglage en cours de modification ({key, v}) ; écriture envoyée, en attente du résultat
 // Ajouts et suppressions de lectures envoyés l'un après l'autre (l'ESP8266 accepte peu de connexions à la fois)
 let pq=Promise.resolve();const post=(u,b)=>pq=pq.then(()=>fetch(u+'?j=1',{method:'POST',body:new URLSearchParams(b)})).catch(()=>null);
 function profView(k,runs){const p=prOf(k);if(!p)return'';const m={};
 runs.forEach(r=>r[4].forEach((x,i)=>m[r[1]+':'+(r[2]+i)]=[r[1]>2&&x>32767?x-65536:x,r[3],x]));
 const g=(f,a)=>m[f+':'+a];
-return'<div class="prof">'+p.g.map(([t,l])=>'<div><h4>'+t+'</h4><table class="kv">'+l.map(([f,a,n,fm])=>{let v='–',c='';
+return'<div class="prof">'+p.g.map(([t,l])=>'<div><h4>'+t+'</h4><table class="kv">'+l.map(([f,a,n,fm,ed])=>{let v='–',c='';
 if(!f)v=fm(g);else{const e=g(f,a),e2=fm.w2&&g(f,a+1);if(e&&(!fm.w2||e2)){
 if(fm.w2){dv.setUint16(0,e[2]);dv.setUint16(2,e2[2]);const x=fm.w2=='f'?dv.getFloat32(0):dv.getInt32(0)*fm.k;v=isFinite(x)?x.toFixed(fm.d)+(fm.u?' '+fm.u:''):'–'}
 else v=typeof fm=='function'?fm(e[0]):fm[e[0]]??e[0];if(Math.max(e[1],e2?e2[1]:0)>30)c=' class="o" title="Lu il y a '+ago(Math.max(e[1],e2?e2[1]:0))+'"'}}
-return'<tr><td>'+n+'</td><td'+c+'>'+v+'</td></tr>'}).join('')+'</table></div>').join('')+'</div><div class="hint">'+p.h+'</div>'}
+return'<tr><td>'+n+'</td><td'+c+'>'+(ed?edCell(k+':'+f+':'+a,fm,ed,v,g(f,a)):v)+'</td></tr>'}).join('')+'</table></div>').join('')+'</div><div class="hint">'+p.h+'</div>'}
+// Valeur d'un réglage : bouton Modifier, ou champ de saisie ; e = [valeur signée, âge, valeur brute] ou rien
+function edCell(key,fm,ed,v,e){if(PW&&PW.key==key)return'<span class="b bex">Écriture…</span>';
+if(!ED||ED.key!=key)return v+(e?'<button type="button" class="ed" data-ed="'+key+'">Modifier</button>':'');
+const cur=ED.v!=null?ED.v:!e?'':ed.t=='n'?String(+(e[0]*ed.k).toFixed(ed.d)):String(e[2]);
+return'<span class="edf">'+(ed.t=='n'?'<input type="number" data-edv min="'+ed.min+'" max="'+ed.max+'" step="'+ed.st+'" value="'+cur+'">'+(ed.u?'<small>'+ed.u+'</small>':'')
+:'<select data-edv>'+Object.keys(fm).map(x=>'<option value="'+x+'"'+(x==cur?' selected':'')+'>'+fm[x]+'</option>').join('')+'</select>')+
+'<button type="button" class="primary" data-ew>Écrire</button><button type="button" data-ec>Annuler</button></span>'}
+// Fin de la saisie : le champ perd le focus, sinon la page ne serait plus redessinée (voir render)
+function edClose(){ED=null;const a=document.activeElement;if(a&&a.dataset&&a.dataset.edv!=null)a.blur();if(last)render(last)}
+// Écriture du réglage en cours de modification, après confirmation
+function wr(){if(!ED)return;const[k,f,a]=ED.key.split(':').map(Number),p=prOf(k);let row;
+if(p)p.g.forEach(([,l])=>l.forEach(r=>{if(r[0]==f&&r[1]==a&&r[4])row=r}));if(!row)return;
+const[,,n,fm,ed,o]=row,i=document.querySelector('[data-edv]'),s=i?i.value:ED.v;let raw,lab;
+if(ed.t=='n'){const x=parseFloat(String(s).replace(',','.'));
+if(!isFinite(x)||x<ed.min||x>ed.max){toast('Valeur hors limites : de '+ed.min+' à '+ed.max+(ed.u?' '+ed.u:''),1);return}
+raw=Math.round(x/ed.k);lab=(raw*ed.k).toFixed(ed.d)+(ed.u?' '+ed.u:'');if(raw<0)raw+=65536}
+else{raw=+s;lab=fm[raw]??String(raw)}
+if(!confirm('Écrire « '+lab+' » dans « '+n+' » (équipement '+k+') ?'+(o&&o.warn?'\n\n'+o.warn:'')))return;
+edClose();
+post('/regwrite',{t:T,slave:k,fn:f==1?5:o&&o.wf||6,addr:a,v:raw,gap:p.gap||0}).then(r=>{if(!r){toast('Erreur de communication avec la passerelle',1);return}
+if(r.ok)return r.json().then(j=>{PW={id:j.id,key:k+':'+f+':'+a,n,lab,at:Date.now()};toast('Écriture envoyée');if(last)render(last);refresh()});
+return r.text().then(t=>{const m=new DOMParser().parseFromString(t,'text/html').querySelector('.msg');toast(m?m.textContent:'Erreur '+r.status,1)})})}
 // Plages du profil demandées en lecture une fois (relues par la passerelle tant que la page est ouverte)
 function profWatch(d){d.dev.forEach(v=>{const k=v[0],p=prOf(k);if(p)p.w.forEach(([f,a,n])=>{const id=k+':'+f+':'+a+':'+n;
 if(asked[id]||d.w.some(w=>w[1]==k&&w[2]==f&&w[3]==a&&w[4]==n))return;asked[id]=1;
-post('/regwatch',{t:T,slave:k,fn:f,start:a,count:n}).then(r=>{if(!r)delete asked[id]})})})}   // Réseau coupé : redemandée
+post('/regwatch',{t:T,slave:k,fn:f,start:a,count:n,gap:p.gap||0}).then(r=>{if(!r)delete asked[id]})})})}   // Réseau coupé : redemandée
 function render(d){const s=d.st,now=Date.now();
 if(last&&d.up<last.up&&!$('rb')){const b=document.createElement('div');b.id='rb';b.className='msg ok';   // Nouveau jeton : boutons à recharger
 b.innerHTML='La passerelle a redémarré. <a href="">Recharger la page</a> avant d\'utiliser un bouton ou d\'enregistrer un réglage.';
 document.querySelector('main').prepend(b)}
 last=d;
+if(PW&&(d.wr&&d.wr[0]==PW.id&&d.wr[1]>2||now-PW.at>20000)){const st=d.wr&&d.wr[0]==PW.id?d.wr[1]:0;   // Résultat de l'écriture envoyée
+toast(st==3?'« '+PW.n+' » : '+PW.lab+' écrit':'« '+PW.n+' » non modifié : '+(st==4?"refusé par l'équipement ("+(EX[d.wr[2]]||'exception '+hx(d.wr[2],2))+')':
+st==5?'pas de réponse':st==6?'réponse abîmée':st==7?'bus indisponible':'résultat inconnu (la passerelle a redémarré ?)'),st!=3);PW=null}
 if(pv&&now>pv[0])set('k1',((s[0]-pv[1])*1000/(now-pv[0])).toFixed(1));pv=[now,s[0]];set('k1d',fr(s[0])+' transmises depuis le démarrage');
 const mp=$('mp');if(mp){mp.textContent='Modbus · '+(s[8]?s[8]+' client'+(s[8]>1?'s':''):'aucun client');$('md').className='dot'+(s[8]?' ok':'')}
 const on=d.dev.filter(v=>(v[1]==1||v[1]==2)&&v[6]>=0&&v[6]<60).length,nd=d.dev.filter(v=>v[3]).length;
@@ -299,7 +346,7 @@ return '<div class="dev'+(p?' wide':'')+'"><div class="dh"><h3>Équipement '+k+(
 :'<div class="empty">Aucun registre lu pour l\'instant.</div>';
 if(d.w.length)h+='<h3 style="margin-top:18px">Lectures demandées depuis cette page</h3>'+d.w.map(w=>'<div class="wl"><span>Équipement '+w[1]+' · '+FN[w[2]]+' '+w[3]+(w[4]>1?' – '+(w[3]+w[4]-1):'')+' '+badge(w[5],w[6])+
 '</span><form data-ajax method="post" action="/regdel">'+tok+'<input type="hidden" name="i" value="'+w[0]+'"><button class="x" title="Ne plus lire">×</button></form></div>').join('');
-const ae=document.activeElement;if(ae&&ae.dataset&&ae.dataset.pr!=null)return;   // Liste d'affichage ouverte : pas de mise à jour
+const ae=document.activeElement;if(ae&&ae.dataset&&(ae.dataset.pr!=null||ae.dataset.edv!=null))return;   // Liste ou saisie en cours : pas de mise à jour
 $('regs').innerHTML=h}
 // Liaison avec la passerelle : 2 échecs de suite (ou 8 s sans réponse chacun) et la page l'indique
 let fails=0;
@@ -319,6 +366,12 @@ document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.datase
 if(e.target.value)localStorage['mbpr'+k]=e.target.value;else delete localStorage['mbpr'+k];
 if(o&&last&&last.w)last.w.filter(w=>w[1]==k&&o.w.some(([f,a,n])=>w[2]==f&&w[3]==a&&w[4]==n)).forEach(w=>post('/regdel',{t:T,i:w[0]}));
 Object.keys(asked).forEach(x=>{if(x.split(':')[0]==k)delete asked[x]});e.target.blur();pq.then(refresh)});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-ed],[data-ew],[data-ec]');if(!b)return;
+if(b.dataset.ed){ED={key:b.dataset.ed,v:null};if(last)render(last);const i=document.querySelector('[data-edv]');if(i)i.focus()}
+else if('ew' in b.dataset)wr();else edClose()});
+document.addEventListener('input',e=>{if(ED&&e.target.dataset&&e.target.dataset.edv!=null)ED.v=e.target.value});
+document.addEventListener('keydown',e=>{if(!ED||!e.target.dataset||e.target.dataset.edv==null)return;
+if(e.key=='Enter'){e.preventDefault();wr()}else if(e.key=='Escape')edClose()});
 document.addEventListener('toggle',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)ds[k]=e.target.open},true);
 document.addEventListener('click',e=>{const c=e.target.closest('[data-sel]');if(!c)return;sel=+c.dataset.sel;localStorage.mbsel=sel;
 const si=document.querySelector('input[name=slave]');if(sel&&si)si.value=sel;refresh()});
@@ -884,6 +937,10 @@ static void handleData() {
   h += busScan.last;
   h += ',';
   h += busScan.found;
+  h += F("],\"wr\":[");   // Dernière écriture demandée depuis la page
+  h += webWrite.id;    h += ',';
+  h += webWrite.state; h += ',';
+  h += webWrite.exc;
 
   // Équipements, triés par adresse
   h += F("],\"dev\":[");
@@ -1094,12 +1151,45 @@ static void handleRegWatch() {
   const long fn    = server.arg("fn").toInt();
   const long start = server.arg("start").toInt();
   const long count = server.arg("count").toInt();
+  const long gap   = server.arg("gap").toInt();   // Absent : 0 (pas d'espacement)
   if (slave < 1 || slave > 247 || fn < 1 || fn > 4 || start < 0 || start > 65535 || count < 1 || count > 65535 ||
-      !watchAdd(slave, fn, start, count))
+      gap < 0 || gap > WATCH_MAX_GAP_MS || !watchAdd(slave, fn, start, count, gap))
     return sendMessagePage(F("Lecture impossible : paramètres invalides (125 registres au plus) ou liste pleine "
                              "(supprimez une lecture avec &times;)."), false);
   readSlave = slave;
   actionDone();
+}
+
+// Écriture d'une bobine ou de registres depuis une fiche d'appareil (onglet Registres). Réponse : {"id":N},
+// puis l'état dans /data ("wr" : numéro, WriteState, code d'exception).
+static void handleRegWrite() {
+  if (!checkAuth() || !checkToken()) return;
+  if (safeMode) return sendMessagePage(F("Mode sans échec : la partie Modbus est arrêtée."), false);
+  const long slave = server.arg("slave").toInt();
+  const long fn    = server.arg("fn").toInt();
+  const long addr  = server.arg("addr").toInt();
+  const long gap   = server.arg("gap").toInt();
+  uint16_t v[2];
+  uint8_t n = 0;
+  const String& vs = server.arg("v");   // Une ou deux valeurs (0 à 65535), séparées par une virgule
+  for (int p = 0; p < (int)vs.length() && n < 3;) {
+    int q = vs.indexOf(',', p);
+    if (q < 0) q = vs.length();
+    const String part = vs.substring(p, q);
+    const long x = part.toInt();
+    if (!part.length() || x < 0 || x > 65535 || (x == 0 && part != "0")) { n = 9; break; }
+    if (n < 2) v[n] = (uint16_t)x;
+    n++;
+    p = q + 1;
+  }
+  if (slave < 1 || slave > 247 || addr < 0 || addr > 65535 || gap < 0 || gap > WATCH_MAX_GAP_MS || n < 1 || n > 2)
+    return sendMessagePage(F("Écriture impossible : paramètres invalides."), false);
+  const uint16_t id = webWriteStart(slave, fn, addr, v, n, gap);
+  if (!id) return sendMessagePage(F("Écriture impossible : une autre écriture est en cours, ou paramètres invalides."), false);
+  String j = F("{\"id\":");
+  j += id;
+  j += '}';
+  server.send(200, F("application/json"), j);
 }
 
 static void handleRegDel() {
@@ -1324,6 +1414,7 @@ void webBegin(bool safe, const char* boot) {
   server.on("/busclear", HTTP_POST, handleBusClear);
   server.on("/regwatch", HTTP_POST, handleRegWatch);
   server.on("/regdel", HTTP_POST, handleRegDel);
+  server.on("/regwrite", HTTP_POST, handleRegWrite);
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   server.onNotFound(handleNotFound);
   server.begin();

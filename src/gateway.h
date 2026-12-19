@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.10.1"
+#define FW_VERSION "0.11.0"
 
 // ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 
@@ -33,6 +33,8 @@
 #define WATCH_MAX         8     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
 #define TCP_KEEPALIVE_S   60    // Connexion TCP muette depuis 60 s : sondée, puis fermée si le client a disparu
 #define REG_AGE_MAX       43200 // Âge des registres plafonné à 12 h (horodatage sur 16 bits, voir regSeconds)
+#define WEB_WRITE_MAX_WAIT_MS 10000 // Écriture demandée depuis la page : abandonnée si le bus ne s'est pas libéré
+#define WATCH_MAX_GAP_MS  5000  // Silence imposé au plus entre deux requêtes vers un même équipement (lectures de la page)
 #define SLAVE_FORGET_S    300   // Adresse qui n'a jamais répondu et que plus personne n'interroge depuis 5 min
                                 // (client mal réglé, essai d'un esclave absent) : retirée de la table des équipements
 
@@ -86,6 +88,9 @@ struct SlaveStats {
   uint16_t maxGapOkUs;     // Plus long silence entre deux octets dans une réponse valide (µs, diagnostic)
   uint32_t lastSeen;       // uptimeSec() de la dernière réponse
   uint32_t lastUsed;       // uptimeSec() de la dernière activité (le plus ancien est remplacé si la table est pleine)
+  uint32_t lastOwnMs;      // nowMs() de la dernière requête de la page (lecture ou écriture), à l'envoi puis à la fin
+                           // de la transaction : espacement de ces requêtes (Watch::gapMs). Les requêtes des clients
+                           // TCP n'en tiennent pas compte : leur rythme est l'affaire du client.
 };
 
 extern SlaveStats slaves[MAX_SLAVES];
@@ -155,11 +160,35 @@ struct Watch {
   uint8_t  lastResult;     // SlaveResult de la dernière lecture
   uint8_t  lastException;
   bool     due;            // À relire dès que le bus est libre
+  uint16_t gapMs;          // Silence minimal depuis la requête précédente de la page vers cet équipement (0 = aucun) :
+                           // le Growatt SPF demande 850 ms entre deux requêtes
 };
 
 extern Watch watches[WATCH_MAX];
 
 // Ajoute une lecture ; false si la liste est pleine ou les paramètres invalides
-bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count);
+bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count, uint16_t gapMs = 0);
 void watchRemove(uint8_t index);
 void watchRefresh();        // Relit les lectures demandées (appelé à chaque actualisation de la page)
+
+// ---------- Écriture demandée depuis la page ----------
+// Une à la fois : bobine (fonction 05), registre (06) ou 1 à 2 registres (16). Jamais répétée automatiquement.
+// Après la réponse, les lectures demandées de l'équipement sont relues : la page affiche la valeur réellement prise.
+
+enum WriteState : uint8_t { WR_NONE = 0, WR_WAIT, WR_SENT, WR_OK, WR_EXCEPTION, WR_TIMEOUT, WR_GARBLED, WR_FAILED };
+
+struct WebWrite {
+  uint16_t id;       // Numéro de l'écriture : la page reconnaît la sienne
+  uint8_t  slave, fn;
+  uint16_t addr;
+  uint8_t  n;        // Valeurs écrites (1, ou 2 avec la fonction 16)
+  uint16_t v[2];     // Fonction 05 : 0 ou 1
+  uint16_t gapMs;    // Comme Watch::gapMs
+  uint8_t  state;    // WriteState
+  uint8_t  exc;      // Code d'exception (WR_EXCEPTION)
+  uint32_t at;       // nowMs() de la demande
+};
+
+extern WebWrite webWrite;
+// Demande une écriture ; 0 si une autre est en cours ou si les paramètres sont invalides, sinon son numéro
+uint16_t webWriteStart(uint8_t slave, uint8_t fn, uint16_t addr, const uint16_t* v, uint8_t n, uint16_t gapMs);

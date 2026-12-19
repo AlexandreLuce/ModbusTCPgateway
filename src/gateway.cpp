@@ -24,6 +24,7 @@ BusScan      busScan = {};
 RegValue     regs[REG_SLOTS] = {};
 uint16_t     regCount = 0;
 Watch        watches[WATCH_MAX] = {};
+WebWrite     webWrite = {};
 
 static GarbledEvent garbledLog[GARBLED_LOG];   // Dernières réponses abîmées (diagnostic)
 static uint8_t garbledHead = 0, garbledCount = 0;
@@ -300,7 +301,7 @@ void busStatsClear() {
 
 // ---------- Lectures demandées depuis la page ----------
 
-bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count) {
+bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count, uint16_t gapMs) {
   const uint16_t maxCount = fn >= 3 ? WATCH_MAX_REGS : WATCH_MAX_BITS;
   if (slave < 1 || slave > 247 || fn < 1 || fn > 4 || count < 1 || count > maxCount || (uint32_t)start + count > 65536)
     return false;
@@ -308,7 +309,7 @@ bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count) {
   for (auto& f : watches)
     if (!w && !f.slave) w = &f;
   if (!w) return false;
-  *w = {slave, fn, start, count, SR_NONE, 0, true};
+  *w = {slave, fn, start, count, SR_NONE, 0, true, min<uint16_t>(gapMs, WATCH_MAX_GAP_MS)};
   return true;
 }
 
@@ -323,7 +324,7 @@ void watchRefresh() {
 
 // ======================= Bus RS485 =======================
 
-enum Origin : uint8_t { FROM_TCP, FROM_WATCH, FROM_SCAN };
+enum Origin : uint8_t { FROM_TCP, FROM_WATCH, FROM_SCAN, FROM_WEB };
 
 // Requête en cours sur le bus
 static struct {
@@ -416,6 +417,7 @@ static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin, boo
     if (retry) s->retries++;
     else s->requests++;
     s->lastUsed = uptimeSec();
+    if (origin == FROM_WATCH || origin == FROM_WEB) s->lastOwnMs = nowMs();
   }
   if (retry) stats.retries++;
   return true;
@@ -443,6 +445,11 @@ static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
     s->timeouts++;
     if (pend.gotBytes) s->garbled++;
     s->lastResult = result;
+    if (pend.origin == FROM_WATCH || pend.origin == FROM_WEB) s->lastOwnMs = nowMs();
+  }
+  if (pend.origin == FROM_WEB) {
+    webWrite.state = pend.gotBytes ? WR_GARBLED : WR_TIMEOUT;
+    Serial.printf_P(PSTR("Écriture de la page : %s de l'esclave %u\r\n"), pend.gotBytes ? "réponse abîmée" : "pas de réponse", pend.unit);
   }
   if (pend.origin == FROM_WATCH)
     if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) w->lastResult = result;
@@ -477,6 +484,7 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
   s->responses++;
   if (pend.retried) { s->recovered++; stats.recovered++; }
   s->lastSeen = s->lastUsed = uptimeSec();
+  if (pend.origin == FROM_WATCH || pend.origin == FROM_WEB) s->lastOwnMs = nowMs();
   s->lastRttMs = (uint16_t)min<uint32_t>(nowMs() - pend.sentAt, 65535);
   if (rx.maxGapUs > s->maxGapOkUs) s->maxGapOkUs = (uint16_t)min<uint32_t>(rx.maxGapUs, 65535);
   if (data[0] & 0x80) {
@@ -493,6 +501,14 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
       w->lastResult = s->lastResult;
       w->lastException = s->lastException;
     }
+
+  if (pend.origin == FROM_WEB) {
+    webWrite.state = (data[0] & 0x80) ? WR_EXCEPTION : WR_OK;
+    webWrite.exc = (data[0] & 0x80) && len > 1 ? data[1] : 0;
+    for (auto& w : watches)   // Relecture : la page affiche la valeur que l'équipement a réellement prise
+      if (w.slave == pend.unit) w.due = true;
+    Serial.printf_P(PSTR("Écriture de la page : %s\r\n"), webWrite.state == WR_OK ? "acceptée" : "refusée (exception)");
+  }
 
   if (pend.origin == FROM_SCAN) {
     busScan.found++;
@@ -531,14 +547,67 @@ static void dispatchQueued() {
   free(q.pdu);
 }
 
+// Millisecondes depuis la dernière requête de la page (ou sa fin) vers cet équipement
+static uint32_t sinceLastMs(uint8_t slave) {
+  for (const auto& s : slaves)
+    if (s.addr == slave) return nowMs() - s.lastOwnMs;
+  return UINT32_MAX;
+}
+
+// Lectures à tour de rôle, à partir de celle qui suit la dernière envoyée : sinon, avec un espacement, la première
+// de la liste (redemandée à chaque actualisation de la page) passerait toujours devant les autres
 static bool watchTask() {
-  for (auto& w : watches) {
+  static uint8_t next = 0;
+  for (uint8_t k = 0; k < WATCH_MAX; k++) {
+    const uint8_t i = (next + k) % WATCH_MAX;
+    Watch& w = watches[i];
     if (!w.slave || !w.due) continue;
+    if (w.gapMs && sinceLastMs(w.slave) < w.gapMs) continue;   // Reste à relire : équipement à espacer
     w.due = false;
     uint8_t req[] = {w.fn, (uint8_t)(w.start >> 8), (uint8_t)w.start, (uint8_t)(w.count >> 8), (uint8_t)w.count};
-    if (rtuSend(w.slave, req, sizeof(req), FROM_WATCH)) return true;
+    if (rtuSend(w.slave, req, sizeof(req), FROM_WATCH)) {
+      next = (i + 1) % WATCH_MAX;
+      return true;
+    }
   }
   return false;
+}
+
+// ---------- Écriture demandée depuis la page ----------
+
+uint16_t webWriteStart(uint8_t slave, uint8_t fn, uint16_t addr, const uint16_t* v, uint8_t n, uint16_t gapMs) {
+  static uint16_t seq = 0;
+  if (webWrite.state == WR_WAIT || webWrite.state == WR_SENT) return 0;
+  if (slave < 1 || slave > 247 || !(fn == 5 || fn == 6 || fn == 16) || n < 1 || n > 2 || (fn != 16 && n != 1) ||
+      (fn == 5 && v[0] > 1) || (uint32_t)addr + n > 65536)
+    return 0;
+  if (++seq == 0) seq = 1;
+  webWrite = {seq, slave, fn, addr, n, {v[0], n > 1 ? v[1] : (uint16_t)0}, min<uint16_t>(gapMs, WATCH_MAX_GAP_MS),
+              WR_WAIT, 0, nowMs()};
+  return seq;
+}
+
+// Envoie l'écriture en attente si le bus est libre ; true si elle est partie
+static bool webWriteTask() {
+  WebWrite& w = webWrite;
+  if (w.state != WR_WAIT) return false;
+  if (nowMs() - w.at > WEB_WRITE_MAX_WAIT_MS) { w.state = WR_FAILED; return false; }
+  if (w.gapMs && sinceLastMs(w.slave) < w.gapMs) return false;
+  uint8_t pdu[10] = {w.fn, (uint8_t)(w.addr >> 8), (uint8_t)w.addr};
+  uint8_t len;
+  if (w.fn == 5) { pdu[3] = w.v[0] ? 0xFF : 0x00; pdu[4] = 0; len = 5; }
+  else if (w.fn == 6) { pdu[3] = w.v[0] >> 8; pdu[4] = w.v[0]; len = 5; }
+  else {
+    pdu[3] = 0; pdu[4] = w.n; pdu[5] = 2 * w.n;
+    for (uint8_t k = 0; k < w.n; k++) { pdu[6 + 2 * k] = w.v[k] >> 8; pdu[7 + 2 * k] = w.v[k]; }
+    len = 6 + 2 * w.n;
+  }
+  if (!rtuSend(w.slave, pdu, len, FROM_WEB)) { w.state = WR_FAILED; return false; }
+  pend.count = w.n;   // rtuSend a lu la valeur comme un nombre de registres (journal de diagnostic seulement)
+  w.state = WR_SENT;
+  Serial.printf_P(PSTR("Écriture de la page : esclave %u, fonction %u, adresse %u = %u%s\r\n"), w.slave, w.fn, w.addr,
+                  w.v[0], w.n > 1 ? " (+1 registre)" : "");
+  return true;
 }
 
 // ---------- Recherche des équipements ----------
@@ -678,6 +747,7 @@ void gatewayLoop() {
       stats.timeouts++;
     }
   }
+  if (webWriteTask()) return;   // Demandée par l'utilisateur : avant la file des clients TCP
   if (qCount) dispatchQueued();
   else if (!watchTask()) scanTask();
 }

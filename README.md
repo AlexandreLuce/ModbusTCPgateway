@@ -38,13 +38,22 @@ Les deux cartes ont la même page web et les mêmes fonctions.
     équipements du bus, connexion ;
   - *Registres* : valeurs lues par les clients (affichage par équipement, paires en Float32 ou entiers 32 bits)
     et lecture à la demande. Une **fiche d'appareil**, choisie en haut de la fiche de l'équipement, affiche les
-    valeurs avec leur nom et leur unité ; la page demande alors elle-même les lectures nécessaires, en lecture seule.
-    Le choix est mémorisé par le navigateur. Fiches disponibles :
-    - *PAC LG Therma V* (RS485 intégré, 9600 8N1) : fonctionnement, eau, consignes, circuit frigorifique ;
+    valeurs avec leur nom et leur unité ; la page demande alors elle-même les lectures nécessaires.
+    Le choix est mémorisé par le navigateur.
+
+    Les **réglages d'usage** se modifient depuis la fiche : bouton *Modifier* à côté de la valeur, liste ou valeur
+    bornée, confirmation, puis écriture (fonction 05 ou 06). La page affiche le résultat : écrit, refusé par
+    l'équipement avec le motif, ou sans réponse. L'équipement est ensuite relu, pour montrer la valeur réellement
+    prise. Une écriture n'est jamais répétée automatiquement. La liaison de l'appareil (adresse, vitesse), les
+    paramètres de batterie et les remises à zéro ne sont pas proposés. Fiches disponibles :
+    - *PAC LG Therma V* (RS485 intégré, 9600 8N1) : fonctionnement, eau, consignes, circuit frigorifique.
+      Réglages : marche du chauffage, eau chaude, mode silencieux, mode, consignes du circuit 1 et de l'eau chaude ;
     - *Compteur WAGO 879-3020* (9600 8E1 par défaut) : tensions, courants, puissances, énergies importée
-      et exportée, tarifs ;
+      et exportée, tarifs. Réglages : tarif actif, orientation de l'écran, codes OBIS ; liaison en lecture seule ;
     - *Growatt SPF 6000 ES Plus* (9600 8N1) : état, batterie, panneaux solaires, réseau, sortie, énergies.
-      Une seule lecture groupée, car l'onduleur demande 850 ms entre deux requêtes ;
+      Réglages : priorité de la sortie, source de charge, plages horaires du réseau, entrée AC, redémarrages,
+      buzzer, courants de charge. L'onduleur demande 850 ms entre deux requêtes et 45 registres au plus par
+      requête : la page lit en trois requêtes espacées d'une seconde ;
   - *Diagnostic* : compteurs, mémoire et pile, boucle la plus lente, détail des échecs par équipement,
     recherche d'équipements ;
   - *Réglages* : **nom de la passerelle** (titre de la page et nom d'hôte sur le réseau), Wi-Fi, IP, liaison série,
