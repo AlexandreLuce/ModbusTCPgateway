@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.9.2"
+#define FW_VERSION "0.9.3"
 
 // ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 
@@ -24,7 +24,8 @@
                                 // plus que les autres (8 octets chacun, 8 Ko ; ex. 4 équipements de 250 registres).
                                 // Au-delà, le plus anciennement lu est remplacé.
 #define REG_PER_RESPONSE  125   // Registres mémorisés au plus par réponse (maximum Modbus pour une lecture)
-#define WATCH_MAX_REGS    125   // Registres au plus par lecture demandée depuis la page (bits : 128)
+#define WATCH_MAX_REGS    125   // Registres au plus par lecture demandée depuis la page
+#define WATCH_MAX_BITS    128   // Bits (bobines, entrées TOR) au plus par lecture demandée, et mémorisés par réponse
 #define WATCH_MAX         8     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
 #define TCP_KEEPALIVE_S   60    // Connexion TCP muette depuis 60 s : sondée, puis fermée si le client a disparu
 #define REG_AGE_MAX       43200 // Âge des registres plafonné à 12 h (horodatage sur 16 bits, voir regSeconds)

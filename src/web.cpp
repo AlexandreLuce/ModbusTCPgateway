@@ -18,7 +18,7 @@ static bool dnsActive = false;
 static const char* bootInfo = "";     // Cause du dernier démarrage (main.cpp)
 static bool safeMode = false;         // Mode sans échec : Modbus désactivé, page réduite (OTA possible)
 static bool restartPending = false;   // Redémarrage différé (pour laisser partir la réponse HTTP)
-static uint32_t restartAt = 0;
+static uint32_t restartSince = 0, restartDelay = 0;
 
 static const char ADMIN_USER[] = "admin";
 
@@ -135,7 +135,7 @@ ago=s=>s<0?'jamais':s<60?s+' s':s<3600?Math.floor(s/60)+' min':s<86400?Math.floo
 dur=s=>Math.floor(s/86400)+'j '+String(Math.floor(s/3600)%24).padStart(2,'0')+'h '+String(Math.floor(s/60)%60).padStart(2,'0')+'m '+String(s%60).padStart(2,'0')+'s',
 tok='<input type="hidden" name="t" value="'+T+'">',
 badge=(r,e)=>r==1?'<span class="b bok">Répond</span>':r==2?'<span class="b bex" title="L\'équipement répond mais refuse la requête : '+(EX[e]||'exception')+'">Exception '+hx(e,2)+'</span>':r==3?'<span class="b ber">Muet</span>':r==4?'<span class="b ber" title="Des octets sont arrivés mais aucune trame valide (CRC faux) : parasites, câblage, terminaison">Réponse abîmée</span>':'–',
-dv=new DataView(new ArrayBuffer(4));
+dv=new DataView(new ArrayBuffer(4)),
 FM={f:'Float32',fr:'Float32 inv.',u:'U32',s:'S32'},
 pair=(h,l)=>fm=='u'?String((h<<16|l)>>>0):fm=='s'?String(h<<16|l):fm=='fr'?flt(l,h):flt(h,l),
 det=(k,def,sum,body)=>'<details data-k="'+k+'"'+((k in ds?ds[k]:def)?' open':'')+'><summary>'+sum+'</summary>'+body+'</details>';
@@ -268,7 +268,8 @@ static String uptimeStr() {
 
 static void scheduleRestart(uint32_t delayMs) {
   restartPending = true;
-  restartAt = millis() + delayMs;
+  restartSince = millis();
+  restartDelay = delayMs;
 }
 
 // Requête arrivée par l'AP de secours (déjà protégé par le mot de passe WPA2)
@@ -345,12 +346,18 @@ static size_t sendRoom() {
   return (size_t)std::max(0, server.client().availableForWrite());
 }
 
-// Attend que le tampon d'envoi ait la place voulue, en servant la passerelle ; false si la connexion est perdue
+// Attend que le tampon d'envoi ait la place voulue, en servant la passerelle ; false si la connexion est perdue.
+// Navigateur qui n'accuse plus réception : la connexion est fermée, pour que la suite de la réponse
+// échoue aussitôt au lieu d'attendre SEND_STALL_MS à chaque morceau (page et réseau figés sinon).
 static bool waitRoom(size_t need) {
   WiFiClient& c = server.client();
   const uint32_t t0 = millis();
   while (sendRoom() < need) {
-    if (!c.connected() || millis() - t0 > SEND_STALL_MS) return false;
+    if (!c.connected()) return false;
+    if (millis() - t0 > SEND_STALL_MS) {
+      c.stop();
+      return false;
+    }
     if (!safeMode) gatewayLoop();   // Ne touche pas au serveur web : pas de réentrance
     yield();                        // lwIP traite les accusés de réception
   }
@@ -1046,7 +1053,7 @@ void webBegin(bool safe, const char* boot) {
 void webLoop() {
   if (dnsActive) dns.processNextRequest();
   server.handleClient();
-  if (restartPending && (int32_t)(millis() - restartAt) >= 0) {
+  if (restartPending && millis() - restartSince >= restartDelay) {   // Par différence (voir clock.h)
     delay(100);
     ESP.restart();
   }

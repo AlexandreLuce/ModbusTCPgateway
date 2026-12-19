@@ -1,5 +1,7 @@
 # Passerelle Modbus TCP → RTU (ESP8266)
 
+[![Compilation](https://github.com/AlexandreLuce/ModbusTCPgateway/actions/workflows/build.yml/badge.svg)](https://github.com/AlexandreLuce/ModbusTCPgateway/actions/workflows/build.yml)
+
 Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP par le Wi-Fi et les transmet
 à des équipements Modbus RTU sur un bus RS485.
 

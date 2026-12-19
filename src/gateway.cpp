@@ -228,8 +228,9 @@ static void regPut(uint8_t slave, uint8_t fn, uint16_t addr, uint16_t value, uin
   }
   if (regCount >= REG_SLOTS) {   // Table pleine : on retire la valeur la plus ancienne (hors lectures demandées)
     int32_t old = -1;
+    // L'âge est comparé d'abord : la recherche dans les lectures demandées n'est faite que pour un meilleur candidat
     for (uint16_t k = 0; k < regCount; k++)
-      if (!regWatched(regs[k]) && (old < 0 || (uint16_t)(now - regs[k].stamp) > (uint16_t)(now - regs[old].stamp))) old = k;
+      if ((old < 0 || (uint16_t)(now - regs[k].stamp) > (uint16_t)(now - regs[old].stamp)) && !regWatched(regs[k])) old = k;
     if (old < 0) return;
     memmove(&regs[old], &regs[old + 1], (regCount - old - 1) * sizeof(RegValue));
     regCount--;
@@ -244,7 +245,8 @@ static void regPut(uint8_t slave, uint8_t fn, uint16_t addr, uint16_t value, uin
 static void regStore(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count, const uint8_t* data, uint8_t len) {
   if (fn < 1 || fn > 4 || len < 2 || !count) return;
   const uint16_t bytes = min<uint16_t>(data[1], len - 2);
-  const uint16_t n = min<uint16_t>(min<uint16_t>(count, fn >= 3 ? bytes / 2 : bytes * 8), REG_PER_RESPONSE);
+  const uint16_t n = min<uint16_t>(min<uint16_t>(count, fn >= 3 ? bytes / 2 : bytes * 8),
+                                   fn >= 3 ? REG_PER_RESPONSE : WATCH_MAX_BITS);
   const uint16_t now = regSeconds();
   for (uint16_t k = 0; k < n && (uint32_t)start + k <= 0xFFFF; k++) {
     const uint16_t v = fn >= 3 ? data[2 + 2 * k] << 8 | data[3 + 2 * k] : (data[2 + k / 8] >> (k % 8)) & 1;
@@ -270,7 +272,7 @@ void busStatsClear() {
 // ---------- Lectures demandées depuis la page ----------
 
 bool watchAdd(uint8_t slave, uint8_t fn, uint16_t start, uint16_t count) {
-  const uint16_t maxCount = fn >= 3 ? WATCH_MAX_REGS : 128;
+  const uint16_t maxCount = fn >= 3 ? WATCH_MAX_REGS : WATCH_MAX_BITS;
   if (slave < 1 || slave > 247 || fn < 1 || fn > 4 || count < 1 || count > maxCount || (uint32_t)start + count > 65536)
     return false;
   Watch* w = watchFind(slave, fn, start, count);
@@ -434,6 +436,12 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
   if (!len || !pend.active || src->slaveId != pend.unit || (data[0] & 0x7F) != pend.fn)
     return Modbus::EX_PASSTHROUGH;
 
+  // Réponse au client d'abord : le suivi ci-dessous (registres mémorisés) ne la retarde pas
+  if (pend.origin == FROM_TCP) {
+    tcpSend(pend.slot, pend.gen, pend.tid, pend.unit, data, len);
+    stats.responses++;
+  }
+
   // État de l'équipement (une exception prouve aussi qu'il est présent et communique)
   SlaveStats* s = slaveStats(pend.unit, true);
   if (!s->requests) s->requests = 1;   // Nouvel équipement trouvé par la recherche
@@ -457,10 +465,7 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
       w->lastException = s->lastException;
     }
 
-  if (pend.origin == FROM_TCP) {
-    tcpSend(pend.slot, pend.gen, pend.tid, pend.unit, data, len);
-    stats.responses++;
-  } else if (pend.origin == FROM_SCAN) {
+  if (pend.origin == FROM_SCAN) {
     busScan.found++;
     Serial.printf_P(PSTR("Équipement trouvé à l'adresse %u\r\n"), pend.unit);
   }
