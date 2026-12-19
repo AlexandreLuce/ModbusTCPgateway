@@ -5,12 +5,16 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.9.4"
+#define FW_VERSION "0.10.0"
 
 // ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 
 #define TCP_PORT          502
+#if defined(ESP32)
+#define TCP_MAX_CLIENTS   8     // L'ESP32 gère 16 sockets : il en reste pour la page web et le DNS de l'AP
+#else
 #define TCP_MAX_CLIENTS   4     // L'ESP8266 gère 5 connexions TCP en tout : 1 reste pour la page web
+#endif
 #define TCP_IDLE_REPLACE_MS 30000 // Toutes les connexions prises : une nouvelle ne remplace qu'une connexion muette
                                   // depuis 30 s (client disparu), sinon elle est refusée (les clients actifs restent)
 #define QUEUE_SIZE        8     // Requêtes TCP en attente du bus RS485

@@ -2,7 +2,7 @@
 //
 // Côté TCP : serveur Modbus TCP propre à la passerelle (plusieurs connexions, même depuis une seule IP,
 // réponse toujours renvoyée sur la connexion d'origine, file d'attente au lieu de refuser).
-// Côté RTU : bibliothèque modbus-esp8266 (maître RTU sur SoftwareSerial).
+// Côté RTU : bibliothèque modbus-esp8266 (maître RTU sur SoftwareSerial pour l'ESP8266, sur l'UART 1 pour l'ESP32).
 //
 // Une seule requête à la fois sur le bus RS485. Ordre de priorité quand le bus est libre :
 // 1. requêtes des clients TCP (dans leur ordre d'arrivée), 2. lectures demandées depuis la page,
@@ -10,8 +10,12 @@
 
 #include "gateway.h"
 #include "config.h"
-#include <ESP8266WiFi.h>
+#include "board.h"
+#if defined(ESP32)
+#include <lwip/sockets.h>
+#else
 #include <SoftwareSerial.h>
+#endif
 #include <ModbusRTU.h>
 
 GatewayStats stats = {};
@@ -24,8 +28,24 @@ Watch        watches[WATCH_MAX] = {};
 static GarbledEvent garbledLog[GARBLED_LOG];   // Dernières réponses abîmées (diagnostic)
 static uint8_t garbledHead = 0, garbledCount = 0;
 
+#if defined(ESP32)
+static HardwareSerial& S = Serial1;
+static volatile bool uartOverflow = false;   // Noté par la tâche de l'UART (onReceiveError)
+#else
 static SoftwareSerial S;
+#endif
 static ModbusRTU rtu;
+
+// Octets perdus en réception depuis le dernier appel (tampon plein)
+static bool serialOverflowed() {
+#if defined(ESP32)
+  if (!uartOverflow) return false;
+  uartOverflow = false;
+  return true;
+#else
+  return S.overflow();
+#endif
+}
 
 // Exceptions Modbus utilisées par la passerelle
 static const uint8_t EXC_ACKNOWLEDGE   = 0x05;  // Diffusion transmise (aucun esclave ne répond)
@@ -98,8 +118,17 @@ static void tcpAccept() {
     c.client = nc;
     c.client.setNoDelay(true);   // Réponse envoyée immédiatement (pas d'attente de Nagle)
     // Client disparu sans fermer (coupure de courant, câble) : détecté en ~2 min, l'emplacement se libère
+#if defined(ESP32)
+    const int on = 1, idle = TCP_KEEPALIVE_S, interval = 10, probes = 6;
+    c.client.setSocketOption(SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+    c.client.setSocketOption(IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    c.client.setSocketOption(IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    c.client.setSocketOption(IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
+    c.client.setConnectionTimeout(200);   // Client qui ne lit plus ses réponses : l'écriture n'attend pas 3 s
+#else
     c.client.keepAlive(TCP_KEEPALIVE_S, 10, 6);
     c.client.setTimeout(200);    // Client qui ne lit plus ses réponses : la boucle n'est pas bloquée 1 s
+#endif
     c.gen = ++connGen;
     c.rxLen = 0;
     c.lastActivity = nowMs();
@@ -540,7 +569,18 @@ static void scanTask() {
 
 // ======================= Démarrage et boucle =======================
 
-static EspSoftwareSerial::Config swSerialConfig(uint8_t fmt) {
+#if defined(ESP32)
+static uint32_t serialConfig(uint8_t fmt) {
+  switch (fmt) {
+    case FMT_8N1: return SERIAL_8N1;
+    case FMT_8O1: return SERIAL_8O1;
+    case FMT_8N2: return SERIAL_8N2;
+    case FMT_8E1:
+    default:      return SERIAL_8E1;
+  }
+}
+#else
+static EspSoftwareSerial::Config serialConfig(uint8_t fmt) {
   switch (fmt) {
     case FMT_8N1: return SWSERIAL_8N1;
     case FMT_8O1: return SWSERIAL_8O1;
@@ -549,14 +589,30 @@ static EspSoftwareSerial::Config swSerialConfig(uint8_t fmt) {
     default:      return SWSERIAL_8E1;
   }
 }
+#endif
 
 void gatewayBegin() {
-  S.begin(config.baud, swSerialConfig(config.serialFormat), 12, 14, false, 256, 0); // RX = D6 (GPIO12), TX = D5 (GPIO14)
-  rtu.begin(&S);
+#if defined(ESP32)
+  S.setRxBufferSize(1024);
+  S.begin(config.baud, serialConfig(config.serialFormat), RS485_RX_PIN, RS485_TX_PIN);
+  // Chaque octet reçu passe aussitôt dans le tampon (sinon par blocs de 120 au-delà de 57 600 bauds) :
+  // la bibliothèque repère la fin d'une trame au silence qui la suit, elle ne doit pas la couper en morceaux
+  S.setRxFIFOFull(1);
+  S.onReceiveError([](hardwareSerial_error_t e) {
+    if (e == UART_BUFFER_FULL_ERROR || e == UART_FIFO_OVF_ERROR) uartOverflow = true;
+  });
+#else
+  S.begin(config.baud, serialConfig(config.serialFormat), 12, 14, false, 256, 0); // RX = D6 (GPIO12), TX = D5 (GPIO14)
+#endif
+#ifdef RS485_DE_PIN
+  rtu.begin(&S, RS485_DE_PIN);   // Module RS485 à commande de direction (DE/RE) : broche pilotée par la bibliothèque
+#else
+  rtu.begin(&S);                 // Module RS485 à direction automatique
+#endif
   rtu.master();
   rtu.onRaw(cbRtuRaw);
   server.begin();
-  Serial.printf_P(PSTR("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n"), config.baud, serialFormatName(config.serialFormat), TCP_PORT);
+  Serial.printf_P(PSTR("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n"), (unsigned)config.baud, serialFormatName(config.serialFormat), TCP_PORT);
 }
 
 // Une fois par minute : âge des registres plafonné, pour que l'horodatage sur 16 bits (qui repasse
@@ -580,7 +636,7 @@ void gatewayLoop() {
     loopWinRoll();
     if (gap > loopWinUs[1]) loopWinUs[1] = gap;
   }
-  if (S.overflow()) stats.serialOverflows++;
+  if (serialOverflowed()) stats.serialOverflows++;
   const bool watching = pend.active;
   if (watching) {
     if (us - prevLoopUs > rx.maxLoopUs) rx.maxLoopUs = us - prevLoopUs;

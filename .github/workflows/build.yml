@@ -17,14 +17,26 @@ jobs:
           path: |
             ~/.cache/pip
             ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
           key: pio-${{ hashFiles('platformio.ini') }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install --upgrade platformio
       # Sans include/secrets.h (non versionné), le firmware utilise include/secrets.example.h
-      - run: pio run
+      - run: pio run -e d1_mini_pro -e esp32s3_eth
+      - run: gzip -9 -k .pio/build/d1_mini_pro/firmware.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware
-          path: .pio/build/d1_mini_pro/firmware.bin
+          name: firmware-d1-mini-pro
+          path: |
+            .pio/build/d1_mini_pro/firmware.bin
+            .pio/build/d1_mini_pro/firmware.bin.gz
+      # firmware.bin : mise à jour par la page web ; factory.bin : premier chargement par l'USB (adresse 0)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-esp32s3-eth
+          path: |
+            .pio/build/esp32s3_eth/firmware.bin
+            .pio/build/esp32s3_eth/factory.bin

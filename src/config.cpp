@@ -35,15 +35,48 @@ void configDefaults(GatewayConfig& c) {
 }
 /// FIN DES VALEURS PAR DÉFAUT ///
 
-// FNV-1a sur toute la structure sauf le champ crc
-static uint32_t configCrc(const GatewayConfig& c) {
-  const uint8_t* p = (const uint8_t*)&c;
+// FNV-1a sur les len premiers octets (toute la structure sauf le champ crc)
+static uint32_t fnv(const void* data, size_t len) {
+  const uint8_t* p = (const uint8_t*)data;
   uint32_t h = 2166136261UL;
-  for (size_t i = 0; i < offsetof(GatewayConfig, crc); i++) {
+  for (size_t i = 0; i < len; i++) {
     h ^= p[i];
     h *= 16777619UL;
   }
   return h;
+}
+static uint32_t configCrc(const GatewayConfig& c) { return fnv(&c, offsetof(GatewayConfig, crc)); }
+
+// Configuration version 1 (firmware jusqu'à 0.9.4) : même disposition, sans le nom. Reprise à la mise à jour,
+// pour que l'OTA conserve le Wi-Fi et les réglages.
+struct GatewayConfigV1 {
+  uint32_t magic;
+  uint16_t version;
+  char     ssid[33];
+  char     password[65];
+  char     adminPassword[33];
+  uint8_t  dhcp;
+  uint32_t ip, gateway, subnet, dns;
+  uint32_t baud;
+  uint8_t  serialFormat;
+  uint32_t crc;
+};
+
+static bool loadV1(GatewayConfig& c) {
+  GatewayConfigV1 v;
+  EEPROM.begin(EEPROM_SIZE);
+  EEPROM.get(0, v);
+  EEPROM.end();
+  if (v.magic != CONFIG_MAGIC || v.version != 1 || v.crc != fnv(&v, offsetof(GatewayConfigV1, crc))) return false;
+  configDefaults(c);
+  memcpy(c.ssid, v.ssid, sizeof(c.ssid));
+  memcpy(c.password, v.password, sizeof(c.password));
+  memcpy(c.adminPassword, v.adminPassword, sizeof(c.adminPassword));
+  c.dhcp = v.dhcp;
+  c.ip = v.ip; c.gateway = v.gateway; c.subnet = v.subnet; c.dns = v.dns;
+  c.baud = v.baud;
+  c.serialFormat = v.serialFormat;
+  return true;   // Enregistrée en version 2 au prochain « Enregistrer »
 }
 
 bool configLoad() {
@@ -52,13 +85,17 @@ bool configLoad() {
   EEPROM.end();
 
   if (config.magic != CONFIG_MAGIC || config.version != CONFIG_VERSION || config.crc != configCrc(config)) {
-    configDefaults(config);
-    return false;
+    if (!loadV1(config)) {
+      configDefaults(config);
+      return false;
+    }
+    Serial.println(F("Configuration version 1 reprise"));
   }
   // Sécurité : chaînes toujours terminées, valeurs dans les bornes
   config.ssid[sizeof(config.ssid) - 1] = 0;
   config.password[sizeof(config.password) - 1] = 0;
   config.adminPassword[sizeof(config.adminPassword) - 1] = 0;
+  config.name[sizeof(config.name) - 1] = 0;
   if (strlen(config.adminPassword) < 8) {   // Sinon l'AP de secours refuserait de démarrer
     GatewayConfig d;
     configDefaults(d);
@@ -94,4 +131,18 @@ bool isValidBaud(uint32_t baud) {
   for (size_t i = 0; i < BAUD_RATES_COUNT; i++)
     if (BAUD_RATES[i] == baud) return true;
   return false;
+}
+
+const char* gatewayName() { return config.name[0] ? config.name : "Passerelle Modbus"; }
+
+String gatewayHostname() {
+  String h;
+  for (const char* p = config.name; *p && h.length() < 24; p++) {
+    const char c = *p;
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) h += c;
+    else if (c >= 'A' && c <= 'Z') h += (char)(c - 'A' + 'a');
+    else if ((uint8_t)c < 0x80 && h.length() && h[h.length() - 1] != '-') h += '-';   // Espace, ponctuation
+  }                                                                                    // (accents : ignorés)
+  while (h.length() && h[h.length() - 1] == '-') h.remove(h.length() - 1);
+  return h.length() ? h : String(F("modbus-gw"));
 }

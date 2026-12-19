@@ -5,14 +5,23 @@
 
 #include "web.h"
 #include "config.h"
-#include "network.h"
+#include "netmgr.h"
 #include "gateway.h"
-#include <ESP8266WiFi.h>
-#include <ESP8266WebServer.h>
+#include "board.h"
 #include <DNSServer.h>
+#if defined(ESP32)
+#include <WebServer.h>
+#include <Update.h>
+static WebServer server(80);
+#define UPDATE_ERROR() String(Update.errorString())
+#define WIFI_OPEN      WIFI_AUTH_OPEN
+#else
+#include <ESP8266WebServer.h>
 #include <Updater.h>
-
 static ESP8266WebServer server(80);
+#define UPDATE_ERROR() Update.getErrorString()
+#define WIFI_OPEN      ENC_TYPE_NONE
+#endif
 static DNSServer dns;
 static bool dnsActive = false;
 static const char* bootInfo = "";     // Cause du dernier démarrage (main.cpp)
@@ -173,7 +182,11 @@ fr=n=>n.toLocaleString('fr-FR'),bar=(i,p,c)=>{const e=$(i);if(e){e.style.width=M
 function toast(m,err){const t=$('toast');if(!t)return;t.textContent=m;t.className='show'+(err?' err':'');clearTimeout(t.h);t.h=setTimeout(()=>t.className=err?'err':'',3500)}
 // ---- Profils : registres connus d'un modèle, affichés avec nom, unité et échelle (lecture seule) ----
 // g : groupes [titre, [[fonction, adresse, nom, format]]] ; fonction 0 = valeur calculée ; w : plages relues
-const MA=['Arrêt','Marche'],tC=v=>v<=-649||v>=3000?'sonde absente':(v/10).toFixed(1)+' °C',
+// Format : fonction (valeur du registre), tableau ou objet (libellés), SC(échelle, décimales, unité), ou sur
+// 2 registres, mot de poids fort d'abord : FL(unité, décimales) en Float32, I32(échelle, décimales, unité) en
+// entier signé 32 bits
+const FL=(u,d)=>({w2:'f',u,d}),I32=(k,d,u)=>({w2:'i',k,d,u}),SC=(k,d,u)=>v=>(v*k).toFixed(d)+(u?' '+u:''),
+MA=['Arrêt','Marche'],tC=v=>v<=-649||v>=3000?'sonde absente':(v/10).toFixed(1)+' °C',
 PR={lg:{n:'PAC LG Therma V',w:[[1,0,4],[2,0,17],[3,0,10],[4,0,14],[4,16,9]],
 h:"D'après la table Modbus LG des Therma V à RS485 intégré (9600 8N1). Valeurs relues toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans la PAC.",g:[
 ['Fonctionnement',[[1,0,'Chauffage / rafraîchissement',MA],[3,0,'Mode demandé',{0:'Rafraîchissement',3:'Auto',4:'Chauffage'}],
@@ -186,15 +199,43 @@ h:"D'après la table Modbus LG des Therma V à RS485 intégré (9600 8N1). Valeu
 [1,1,'Eau chaude sanitaire',MA],[3,8,'Consigne eau chaude',tC]]],
 ['Circuit frigorifique',[[4,24,'Compresseur',v=>v+' Hz ('+v*60+' tr/min)'],[4,22,'Haute pression',v=>(v/100).toFixed(2)+' bar'],
 [4,23,'Basse pression',v=>(v/100).toFixed(2)+' bar'],[4,19,'Refoulement',tC],[4,18,'Aspiration',tC],[4,16,'Liquide',tC],
-[4,20,'Entrée évaporateur',tC],[4,21,'Sortie évaporateur',tC]]]]}},
+[4,20,'Entrée évaporateur',tC],[4,21,'Sortie évaporateur',tC]]]]},
+wago:{n:'Compteur WAGO 879-3020',w:[[3,20482,30],[3,20512,24],[3,24576,38]],
+h:"D'après le manuel WAGO 4PU / 4PS (879-3000, 879-3020) : valeurs Float32, mot de poids fort d'abord, lues par la fonction 03 (registres 0x5002 et 0x6000 et suivants). Réglages d'usine du compteur : adresse 1, 9600 bauds, parité paire. Valeurs relues toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans le compteur.",g:[
+['Tensions',[[3,20482,'L1 – N',FL('V',1)],[3,20484,'L2 – N',FL('V',1)],[3,20486,'L3 – N',FL('V',1)],[3,20530,'L1 – L2',FL('V',1)],
+[3,20534,'L2 – L3',FL('V',1)],[3,20532,'L1 – L3',FL('V',1)],[3,20488,'Fréquence',FL('Hz',2)]]],
+['Courants',[[3,20492,'L1',FL('A',2)],[3,20494,'L2',FL('A',2)],[3,20496,'L3',FL('A',2)],[3,20522,'Facteur de puissance',FL('',3)],
+[3,20524,'Facteur de puissance L1',FL('',3)],[3,20526,'Facteur de puissance L2',FL('',3)],[3,20528,'Facteur de puissance L3',FL('',3)]]],
+['Puissances',[[3,20498,'Active totale',FL('kW',3)],[3,20500,'Active L1',FL('kW',3)],[3,20502,'Active L2',FL('kW',3)],[3,20504,'Active L3',FL('kW',3)],
+[3,20506,'Réactive totale',FL('kvar',3)],[3,20514,'Apparente totale',FL('kVA',3)]]],
+['Énergies',[[3,24576,'Bilan (import − export)',FL('kWh',2)],[3,24588,'Consommée (import)',FL('kWh',2)],[3,24600,'Injectée (export)',FL('kWh',2)],
+[3,24578,'Tarif 1',FL('kWh',2)],[3,24580,'Tarif 2',FL('kWh',2)],[3,24612,'Réactive totale',FL('kvarh',2)]]]]},
+growatt:{n:'Growatt SPF 6000 ES Plus',w:[[4,0,89]],
+h:"D'après le protocole Growatt OffGrid Modbus RS485/RS232 RTU V0.14 des onduleurs hors réseau SPF : registres d'entrée (fonction 04), 9600 bauds 8N1. Le protocole demande au moins 850 ms entre deux requêtes : la fiche lit les registres 0 à 88 en une seule requête, toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans l'onduleur.",g:[
+['Fonctionnement',[[4,0,'État',{0:'Veille',1:'Décharge PV et réseau',2:'Décharge',3:'Défaut',4:'Mise à jour',5:'Charge PV',6:'Charge réseau',7:'Charge PV et réseau',
+8:'Charge PV et réseau, bypass',9:'Charge PV et bypass',10:'Charge réseau et bypass',11:'Bypass',12:'Charge PV et décharge'}],
+[4,40,'Défaut',v=>v?'Code '+v:'Aucun'],[4,41,'Avertissement',v=>v?'Code '+v:'Aucun'],[4,27,'Charge de la sortie',SC(.1,1,'%')],
+[4,25,'Température onduleur',SC(.1,1,'°C')],[4,26,'Température DC-DC',SC(.1,1,'°C')],[4,81,'Ventilateur chargeur',SC(1,0,'%')],[4,82,'Ventilateur onduleur',SC(1,0,'%')]]],
+['Batterie',[[4,18,'Charge (SOC)',SC(1,0,'%')],[4,17,'Tension',SC(.01,2,'V')],[4,77,'Puissance (+ décharge, − charge)',I32(.1,0,'W')],
+[4,83,'Courant de charge',SC(.1,1,'A')],[4,68,'Courant de charge par le réseau',SC(.1,1,'A')]]],
+['Panneaux solaires',[[4,1,'PV1 : tension',SC(.1,1,'V')],[4,3,'PV1 : puissance',I32(.1,0,'W')],[4,2,'PV2 : tension',SC(.1,1,'V')],[4,5,'PV2 : puissance',I32(.1,0,'W')],
+[4,48,'PV1 : énergie du jour',I32(.1,1,'kWh')],[4,50,'PV1 : énergie totale',I32(.1,1,'kWh')],[4,52,'PV2 : énergie du jour',I32(.1,1,'kWh')],[4,54,'PV2 : énergie totale',I32(.1,1,'kWh')]]],
+['Réseau et sortie',[[4,20,'Réseau : tension',SC(.1,1,'V')],[4,21,'Réseau : fréquence',SC(.01,2,'Hz')],[4,36,'Réseau : puissance absorbée',I32(.1,0,'W')],
+[4,13,'Charge par le réseau',I32(.1,0,'W')],[4,22,'Sortie : tension',SC(.1,1,'V')],[4,23,'Sortie : fréquence',SC(.01,2,'Hz')],
+[4,9,'Sortie : puissance active',I32(.1,0,'W')],[4,11,'Sortie : puissance apparente',I32(.1,0,'VA')],[4,34,'Sortie : courant',SC(.1,1,'A')]]],
+['Énergies',[[4,85,'Consommée en sortie, jour',I32(.1,1,'kWh')],[4,87,'Consommée en sortie, total',I32(.1,1,'kWh')],[4,56,'Charge par le réseau, jour',I32(.1,1,'kWh')],
+[4,58,'Charge par le réseau, total',I32(.1,1,'kWh')],[4,60,'Décharge batterie, jour',I32(.1,1,'kWh')],[4,62,'Décharge batterie, total',I32(.1,1,'kWh')],
+[4,64,'Sortie alimentée par le réseau, jour',I32(.1,1,'kWh')],[4,66,'Sortie alimentée par le réseau, total',I32(.1,1,'kWh')]]]]}},
 asked={},prOf=k=>PR[localStorage['mbpr'+k]];
 // Ajouts et suppressions de lectures envoyés l'un après l'autre (l'ESP8266 accepte peu de connexions à la fois)
 let pq=Promise.resolve();const post=(u,b)=>pq=pq.then(()=>fetch(u+'?j=1',{method:'POST',body:new URLSearchParams(b)})).catch(()=>null);
 function profView(k,runs){const p=prOf(k);if(!p)return'';const m={};
-runs.forEach(r=>r[4].forEach((x,i)=>m[r[1]+':'+(r[2]+i)]=[r[1]>2&&x>32767?x-65536:x,r[3]]));
+runs.forEach(r=>r[4].forEach((x,i)=>m[r[1]+':'+(r[2]+i)]=[r[1]>2&&x>32767?x-65536:x,r[3],x]));
 const g=(f,a)=>m[f+':'+a];
 return'<div class="prof">'+p.g.map(([t,l])=>'<div><h4>'+t+'</h4><table class="kv">'+l.map(([f,a,n,fm])=>{let v='–',c='';
-if(!f)v=fm(g);else{const e=g(f,a);if(e){v=typeof fm=='function'?fm(e[0]):fm[e[0]]??e[0];if(e[1]>30)c=' class="o" title="Lu il y a '+ago(e[1])+'"'}}
+if(!f)v=fm(g);else{const e=g(f,a),e2=fm.w2&&g(f,a+1);if(e&&(!fm.w2||e2)){
+if(fm.w2){dv.setUint16(0,e[2]);dv.setUint16(2,e2[2]);const x=fm.w2=='f'?dv.getFloat32(0):dv.getInt32(0)*fm.k;v=isFinite(x)?x.toFixed(fm.d)+(fm.u?' '+fm.u:''):'–'}
+else v=typeof fm=='function'?fm(e[0]):fm[e[0]]??e[0];if(Math.max(e[1],e2?e2[1]:0)>30)c=' class="o" title="Lu il y a '+ago(Math.max(e[1],e2?e2[1]:0))+'"'}}
 return'<tr><td>'+n+'</td><td'+c+'>'+v+'</td></tr>'}).join('')+'</table></div>').join('')+'</div><div class="hint">'+p.h+'</div>'}
 // Plages du profil demandées en lecture une fois (relues par la passerelle tant que la page est ouverte)
 function profWatch(d){d.dev.forEach(v=>{const k=v[0],p=prOf(k);if(p)p.w.forEach(([f,a,n])=>{const id=k+':'+f+':'+a+':'+n;
@@ -214,7 +255,8 @@ const rg=$('ring');if(rg){const x=s[0]?100*s[1]/s[0]:0,i=x>=99.5?0:x>=98?1:x>=90
 rg.setAttribute('stroke-dasharray',3.519*x+' 352');rg.style.stroke=c;set('rv',s[0]?f==100?'100':f.toFixed(1):'–');
 const l=$('rl');l.textContent=s[0]?['Excellent','Bon','Moyen','Médiocre','Mauvais'][i]:'En attente…';l.style.color=s[0]?c:'';
 set('rn',s[0]?(s[0]>s[1]?fr(s[0]-s[1])+' sans réponse':'Aucun échec')+' sur '+fr(s[0])+' requêtes':'Aucune requête pour l\'instant')}
-if($('k4')){const r=d.ri,i=r>=-60?0:r>=-70?1:r>=-80?2:4;set('k4',r>0?'–':r);set('k4d',r>0?'Point d\'accès de secours seul':['Excellent','Bon','Moyen','','Faible'][i]);bar('k4b',r>0?0:2*(r+100),Q[i])}
+if($('k4')){if(d.et){set('k4t','Liaison Ethernet');set('k4u','Mb/s');set('k4',d.et);set('k4d',d.fd?'Câble, duplex intégral':'Câble, semi-duplex');bar('k4b',100,Q[0])}
+else{const r=d.ri,i=r>=-60?0:r>=-70?1:r>=-80?2:4;set('k4t','Signal Wi-Fi');set('k4u','dBm');set('k4',r>0?'–':r);set('k4d',r>0?(d.ap?'Point d\'accès de secours seul':'Non connecté'):['Excellent','Bon','Moyen','','Faible'][i]);bar('k4b',r>0?0:2*(r+100),Q[i])}}
 const jd=Math.floor(d.up/86400),hh=Math.floor(d.up/3600)%24,mm=Math.floor(d.up/60)%60;set('k5',jd||hh||mm);set('k5s',jd?'j '+hh+' h':hh?'h '+String(mm).padStart(2,'0'):'min');
 set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('rp',s[13]+' ('+s[14]+')');set('bz',s[3]);set('er',s[4]);set('bc',s[5]);
 set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('cr',s[15]);set('hp',d.hp+' octets');set('mb',d.mb+' octets');set('sk',d.sk+' octets');set('lp',(s[11]/1000).toFixed(1)+' ms (20 dernières s : '+(d.lr/1000).toFixed(1)+' ms)');set('ov',s[12]);set('up',dur(d.up));
@@ -313,7 +355,8 @@ static String ipStr(uint32_t ip) { return IPAddress(ip).toString(); }
 static String uptimeStr() {
   uint32_t s = uptimeSec();
   char buf[32];
-  snprintf(buf, sizeof(buf), "%uj %02uh %02um %02us", s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60);
+  snprintf(buf, sizeof(buf), "%uj %02uh %02um %02us", (unsigned)(s / 86400), (unsigned)(s / 3600 % 24),
+           (unsigned)(s / 60 % 60), (unsigned)(s % 60));
   return buf;
 }
 
@@ -352,18 +395,24 @@ static void tableRow(String& h, const __FlashStringHelper* name, const String& v
 static void pageHeader(String& h) {
   h += F("<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">"
          "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\">"
-         "<title>Passerelle Modbus</title><link rel=\"stylesheet\" href=\"/s.css?v=");
+         "<title>");
+  h += htmlEscape(gatewayName());
+  h += F("</title><link rel=\"stylesheet\" href=\"/s.css?v=");
   h += assetTag;
   h += F("\"></head><body><header><div class=\"logo\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#06231f\" "
          "stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h15l-4-4\"/><path d=\"M20 16H5l4 4\"/></svg></div>"
-         "<div><h1>Passerelle Modbus</h1><div class=\"sub\">");
-  h += netConnected() ? WiFi.localIP().toString() : netApIP().toString();
+         "<div><h1>");
+  h += htmlEscape(gatewayName());
+  h += F("</h1><div class=\"sub\">");
+  h += netConnected() ? netLocalIP().toString() : netApIP().toString();
   h += F(" &middot; TCP &#8644; RTU</div></div><div class=\"pills\"><div class=\"pill\"><span class=\"dot ");
-  if (netConnected()) {
+  if (netEthernet()) {
+    h += F("ok\"></span>Ethernet");
+  } else if (netConnected()) {
     h += F("ok\"></span>");
     h += htmlEscape(WiFi.SSID());
   } else {
-    h += F("warn\"></span>AP de secours");
+    h += netApActive() ? F("warn\"></span>AP de secours") : F("bad\"></span>Hors réseau");
   }
   h += F("</div><div class=\"pill\"><span id=\"md\" class=\"dot");   // Clients Modbus TCP (mis à jour par la page)
   const uint8_t n = safeMode ? 0 : tcpClientCount();
@@ -378,7 +427,7 @@ static void pageHeader(String& h) {
 }
 
 static void pageFooter(String& h) {
-  h += F("<footer>Passerelle Modbus TCP &#8644; RTU &middot; v" FW_VERSION " &middot; ESP8266 + RS485</footer>"
+  h += F("<footer>Passerelle Modbus TCP &#8644; RTU &middot; v" FW_VERSION " &middot; " BOARD_NAME " + RS485</footer>"
          "<div id=\"toast\" role=\"status\"></div><script src=\"/a.js?v=");
   h += assetTag;
   h += F("\"></script></main></body></html>");
@@ -407,9 +456,15 @@ static const size_t   SEND_PIECE_MIN = 512;    // Morceau minimal (sauf la fin) 
 static const size_t   CHUNK_OVERHEAD = 8;      // Encadrement HTTP d'un morceau : "xxx\r\n" ... "\r\n"
 static const uint32_t SEND_STALL_MS  = 5000;   // Abandon si le navigateur n'accuse plus réception (comme le cœur)
 
+#if defined(ESP32)
+// ESP32 : tampon d'envoi TCP de 5,7 Ko et pile réseau dans sa propre tâche. La place libre n'est pas connue :
+// les morceaux sont écrits directement (l'écriture n'attend que si le tampon est plein).
+static size_t sendRoom() { return 1460; }
+#else
 static size_t sendRoom() {
   return (size_t)std::max(0, server.client().availableForWrite());
 }
+#endif
 
 // Attend que le tampon d'envoi ait la place voulue, en servant la passerelle ; false si la connexion est perdue.
 // Navigateur qui n'accuse plus réception : la connexion est fermée, pour que la suite de la réponse
@@ -531,10 +586,13 @@ static void handleRoot() {
          "<rect x=\"3\" y=\"4\" width=\"18\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"13\" width=\"18\" height=\"7\" rx=\"2\"/><path d=\"M7 7.5h.01M7 16.5h.01\"/></svg>"
          "Équipements en ligne</div><div class=\"v\"><span id=\"k2\">&ndash;</span><small id=\"k2s\"></small></div>"
          "<div class=\"d\" id=\"k2d\">&nbsp;</div><div class=\"mbar\"><i id=\"k2b\"></i></div></div>"
-         "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\">"
-         "<path d=\"M2 8.8a15 15 0 0 1 20 0M5 12.4a10 10 0 0 1 14 0M8.5 15.9a5 5 0 0 1 7 0M12 19.5h.01\"/></svg>"
-         "Signal Wi-Fi</div><div class=\"v\"><span id=\"k4\">&ndash;</span><small>dBm</small></div>"
-         "<div class=\"d\" id=\"k4d\">&nbsp;</div><div class=\"mbar\"><i id=\"k4b\"></i></div></div>"
+         "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\">");
+  const bool eth = netEthernet();
+  h += eth ? F("<rect x=\"4\" y=\"3\" width=\"16\" height=\"13\" rx=\"2\"/><path d=\"M8 16v5h8v-5M9 7v3M12 7v3M15 7v3\"/></svg>"
+               "<span id=\"k4t\">Liaison Ethernet</span></div><div class=\"v\"><span id=\"k4\">&ndash;</span><small id=\"k4u\">Mb/s</small></div>")
+           : F("<path d=\"M2 8.8a15 15 0 0 1 20 0M5 12.4a10 10 0 0 1 14 0M8.5 15.9a5 5 0 0 1 7 0M12 19.5h.01\"/></svg>"
+               "<span id=\"k4t\">Signal Wi-Fi</span></div><div class=\"v\"><span id=\"k4\">&ndash;</span><small id=\"k4u\">dBm</small></div>");
+  h += F("<div class=\"d\" id=\"k4d\">&nbsp;</div><div class=\"mbar\"><i id=\"k4b\"></i></div></div>"
          "<div class=\"card metric\"><div class=\"k\"><svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
          "<path d=\"M3 12h4l3-8 4 16 3-8h4\"/></svg>"
          "Requêtes Modbus</div><div class=\"v\"><span id=\"k1\">&ndash;</span><small>/ s</small></div>"
@@ -548,13 +606,19 @@ static void handleRoot() {
          "<div class=\"grid g2c\"><section class=\"card\"><h2>Équipements RS485</h2>"
          "<div id=\"bus\"><div class=\"empty\">Chargement&hellip;</div></div></section>"
          "<section class=\"card\"><h2>Connexion</h2><table class=\"kv\">");
-  if (netConnected()) {
-    tableRow(h, F("Wi-Fi"), htmlEscape(WiFi.SSID()));
-    tableRow(h, F("Adresse IP"), WiFi.localIP().toString() + (config.dhcp ? F(" (DHCP)") : F(" (fixe)")));
-  } else {
-    tableRow(h, F("Wi-Fi"), config.ssid[0] ? "Non connecté (" + htmlEscape(config.ssid) + ")" : String(F("Aucun réseau configuré")));
+#if BOARD_HAS_ETHERNET
+  {
+    String e = netEthernetState();
+    if (eth) e += String(F(", ")) + netEthernetSpeed() + (netEthernetFullDuplex() ? F("&nbsp;Mb/s") : F("&nbsp;Mb/s semi-duplex"));
+    tableRow(h, F("Ethernet"), e);
   }
+#endif
+  if (netWifiConnected()) tableRow(h, F("Wi-Fi"), htmlEscape(WiFi.SSID()));
+  else if (!config.ssid[0]) tableRow(h, F("Wi-Fi"), F("Aucun réseau configuré"));
+  else tableRow(h, F("Wi-Fi"), String(eth ? F("En réserve (") : F("Non connecté (")) + htmlEscape(config.ssid) + ')');
+  if (netConnected()) tableRow(h, F("Adresse IP"), netLocalIP().toString() + (config.dhcp ? F(" (DHCP)") : F(" (fixe)")));
   if (netApActive()) tableRow(h, F("AP de secours"), String(netApName()) + " &ndash; " + netApIP().toString());
+  tableRow(h, F("Nom d'hôte"), gatewayHostname());
   tableRow(h, F("Liaison RTU"), String(config.baud) + " bauds, " + serialFormatName(config.serialFormat));
   tableRow(h, F("Clients Modbus TCP"), String(tcpClientCount()) + F(" / ") + TCP_MAX_CLIENTS, "cn");
   tableRow(h, F("Firmware"), F("v" FW_VERSION));
@@ -574,13 +638,13 @@ static void handleRoot() {
   tableRow(h, F("Connexions refusées"), String(stats.connRefused), "cr");
   h += F("</table></section><section class=\"card\"><h2>Système</h2><table class=\"kv\">");
   tableRow(h, F("Mémoire libre"), String(ESP.getFreeHeap()) + F(" octets"), "hp");
-  tableRow(h, F("Plus grand bloc libre"), String(ESP.getMaxFreeBlockSize()) + F(" octets"), "mb");
-  tableRow(h, F("Pile libre au plus bas"), String(ESP.getFreeContStack()) + F(" octets"), "sk");
+  tableRow(h, F("Plus grand bloc libre"), String(boardMaxBlock()) + F(" octets"), "mb");
+  tableRow(h, F("Pile libre au plus bas"), String(boardStackFree()) + F(" octets"), "sk");
   tableRow(h, F("Boucle la plus lente"), F("&hellip;"), "lp");
   tableRow(h, F("Débordements série"), String(stats.serialOverflows), "ov");
   tableRow(h, F("En marche depuis"), uptimeStr(), "up");
   tableRow(h, F("Dernier démarrage"), bootInfo);
-  tableRow(h, F("Firmware"), F("v" FW_VERSION " (" __DATE__ ")"));
+  tableRow(h, F("Firmware"), F("v" FW_VERSION " pour " BOARD_NAME " (" __DATE__ ")"));
   h += F("</table></section></div><section class=\"card\"><h2>Détail par équipement</h2>"
          "<div id=\"devd\"><div class=\"empty\">Chargement&hellip;</div></div>"
          "<h3 style=\"margin-top:18px\">Rechercher des équipements</h3><form class=\"line\" data-ajax method=\"post\" action=\"/busscan\">");
@@ -636,7 +700,11 @@ static void handleRoot() {
   h += F("\"><button type=\"button\" id=\"sb\" onclick=\"scan()\" style=\"margin-top:8px\">Rechercher les réseaux</button><div id=\"nets\"></div>"
          "<label>Mot de passe Wi-Fi</label><input type=\"password\" name=\"pass\" maxlength=\"64\" autocomplete=\"new-password\" placeholder=\"inchangé si vide\">"
          "<div class=\"hint\">Si le SSID change et que le mot de passe est vide, le réseau est considéré comme ouvert. "
+#if BOARD_HAS_ETHERNET
+         "SSID vide&nbsp;: Ethernet seul (sans câble, la passerelle ouvre son point d'accès).</div></section>");
+#else
          "SSID vide&nbsp;: la passerelle reste en mode point d'accès.</div></section>");
+#endif
 
   h += F("<section class=\"card\"><h2>Adresse IP</h2><div class=\"row\">"
          "<label><input type=\"radio\" name=\"dhcp\" value=\"1\"");
@@ -652,7 +720,13 @@ static void handleRoot() {
   h += ipStr(config.subnet);
   h += F("\"><label>DNS</label><input name=\"dns\" value=\"");
   h += ipStr(config.dns);
-  h += F("\"></div></section>");
+  h += F("\"></div>"
+#if BOARD_HAS_ETHERNET
+         "<div class=\"hint\">Réglages communs à l'Ethernet et au Wi-Fi&nbsp;: un seul est actif à la fois, l'Ethernet "
+         "en priorité. En DHCP, l'adresse change quand la passerelle passe de l'un à l'autre (adresses MAC différentes)&nbsp;: "
+         "une adresse statique, ou une réservation DHCP pour chacune, garde la passerelle joignable.</div>"
+#endif
+         "</section>");
   flush(h);
 
   h += F("<section class=\"card\"><h2>Modbus RTU</h2><label>Vitesse (bauds)</label><select name=\"baud\">");
@@ -675,8 +749,13 @@ static void handleRoot() {
   }
   h += F("</select><div class=\"hint\">RX = D6 (GPIO12), TX = D5 (GPIO14). Port Modbus TCP&nbsp;: 502.</div></section>");
 
-  h += F("<section class=\"card\"><h2>Mot de passe administrateur</h2>"
-         "<label>Nouveau mot de passe</label><input type=\"password\" name=\"admin\" maxlength=\"32\" autocomplete=\"new-password\" placeholder=\"inchangé si vide\">"
+  h += F("<section class=\"card\"><h2>Passerelle</h2><label>Nom</label><input name=\"name\" maxlength=\"32\" "
+         "placeholder=\"Passerelle Modbus\" value=\"");
+  h += htmlEscape(config.name);
+  h += F("\"><div class=\"hint\">Affiché en haut de la page et dans l'onglet du navigateur. Donne aussi le nom de la "
+         "passerelle sur le réseau (nom d'hôte&nbsp;: <b>");
+  h += gatewayHostname();
+  h += F("</b>).</div><label>Nouveau mot de passe administrateur</label><input type=\"password\" name=\"admin\" maxlength=\"32\" autocomplete=\"new-password\" placeholder=\"inchangé si vide\">"
          "<div class=\"hint\">8 caractères minimum. Sert pour l'AP de secours (<b>");
   h += netApName();
   h += F("</b>) et pour cette page depuis le réseau local (utilisateur <b>admin</b>).</div></section>"
@@ -695,7 +774,7 @@ static void otaAndMaintenance(String& h) {
          "<form method=\"post\" action=\"/update?t=");
   h += token;
   h += F("\" enctype=\"multipart/form-data\" onsubmit=\"return upl(this)\">"
-         "<div class=\"hint\">Fichier <b>firmware.bin</b> ou <b>firmware.bin.gz</b> d'une "
+         "<div class=\"hint\">Fichier <b>" BOARD_OTA_FILES "</b> d'une "
          "<a href=\"https://github.com/AlexandreLuce/ModbusTCPgateway/releases/latest\" target=\"_blank\" rel=\"noopener\">release</a>, "
          "ou généré par PlatformIO. La configuration est conservée.</div>"
          "<div class=\"file\"><label for=\"fw\">Choisir un fichier&hellip;</label><input type=\"file\" id=\"fw\" name=\"firmware\" accept=\".bin,.gz\">"
@@ -728,13 +807,20 @@ static void handleData() {
   h += F("{\"up\":");
   h += now;
   h += F(",\"ri\":");
-  h += WiFi.RSSI();
+  h += netWifiConnected() ? WiFi.RSSI() : 31;   // 31 : pas de Wi-Fi (valeur de l'ESP8266 hors connexion)
+  if (netEthernet()) {
+    h += F(",\"et\":");
+    h += netEthernetSpeed();
+    h += F(",\"fd\":");
+    h += netEthernetFullDuplex() ? 1 : 0;
+  }
+  if (netApActive()) h += F(",\"ap\":1");
   h += F(",\"hp\":");
   h += ESP.getFreeHeap();
   h += F(",\"mb\":");
-  h += ESP.getMaxFreeBlockSize();
+  h += boardMaxBlock();
   h += F(",\"sk\":");
-  h += ESP.getFreeContStack();   // Marge de pile minimale depuis le démarrage
+  h += boardStackFree();   // Marge de pile minimale depuis le démarrage
   h += F(",\"lr\":");
   h += safeMode ? 0 : loopRecentMaxUs();
   const uint64_t st[] = {stats.requests, stats.responses, stats.timeouts, stats.busy, stats.errors, stats.broadcasts,
@@ -914,6 +1000,14 @@ static void handleSave() {
   c.baud = baud;
   c.serialFormat = (uint8_t)fmt;
 
+  // Nom de la passerelle
+  if (server.hasArg("name")) {
+    String name = server.arg("name");
+    name.trim();
+    if (name.length() > 32) return sendMessagePage(F("Nom trop long (32 octets au plus, un accent en compte 2)."), false);
+    strlcpy(c.name, name.c_str(), sizeof(c.name));
+  }
+
   // Mot de passe administrateur
   const String& admin = server.arg("admin");
   if (admin.length()) {
@@ -932,7 +1026,11 @@ static void handleSave() {
     info += String(F("Nouvelle adresse&nbsp;: <a href=\"http://")) + ipStr(config.ip) + F("/\">http://") + ipStr(config.ip) + F("/</a>");
   else
     info += F("L'adresse est attribuée par le DHCP (voir la box/le routeur).");
+#if BOARD_HAS_ETHERNET
+  info += F(" Sans Ethernet ni Wi-Fi, l'AP de secours s'ouvrira après 2&nbsp;minutes.</p>");
+#else
   info += F(" Si la connexion Wi-Fi échoue, l'AP de secours s'ouvrira après 2&nbsp;minutes.</p>");
+#endif
 
   sendMessagePage(F("Configuration enregistrée."), true, info);
   scheduleRestart(1500);
@@ -1004,6 +1102,35 @@ static bool   updateStarted = false;
 static String updateError;
 
 // Appelé pour chaque morceau du fichier reçu
+// Firmware de l'autre carte (les deux sont dans chaque release) : refusé, il ne démarrerait pas et la carte ne
+// serait plus joignable que par l'USB. Contrôle sur le nom du fichier puis sur l'en-tête de l'image.
+static const char* otaFileNameError(String name) {
+  name.toLowerCase();
+#if defined(ESP32)
+  if (name.endsWith(".gz")) return "fichier compressé (.gz) : l'ESP32 n'accepte que le fichier esp32s3-eth-firmware.bin";
+  if (name.indexOf("factory") >= 0) return "image d'usine (factory) : elle sert au premier chargement par l'USB, envoyez esp32s3-eth-firmware.bin";
+#else
+  if (name.indexOf("esp32") >= 0) return "ce fichier est prévu pour l'ESP32-S3-ETH, choisissez firmware.bin ou firmware.bin.gz";
+#endif
+  return nullptr;
+}
+
+static const char* otaImageError(const uint8_t* b, size_t n) {
+#if defined(ESP32)
+  // En-tête étendu de l'image ESP32 : identifiant de la puce aux octets 12 et 13
+  if (n < 16 || b[0] != 0xE9) return "ce fichier n'est pas un firmware ESP32";
+  if ((uint16_t)(b[12] | b[13] << 8) != CONFIG_IDF_FIRMWARE_CHIP_ID) return "ce firmware est prévu pour une autre puce que l'ESP32-S3";
+#else
+  // Image ESP8266 : point d'entrée (octets 4 à 7) en IRAM, de 0x40100000 à 0x4010FFFF. Celui d'une image
+  // ESP32 est ailleurs. Un fichier compressé (1F 8B) est vérifié après décompression par le chargeur de démarrage.
+  if (n >= 8 && b[0] == 0xE9) {
+    const uint32_t entry = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
+    if ((entry & 0xFFFF0000) != 0x40100000) return "ce firmware n'est pas prévu pour l'ESP8266";
+  }
+#endif
+  return nullptr;
+}
+
 static void handleUpdateUpload() {
   HTTPUpload& up = server.upload();
 
@@ -1015,23 +1142,33 @@ static void handleUpdateUpload() {
         updateError = F("Non autorisé");
       } else if (server.arg("t") != token) {
         updateError = F("Page expirée, rechargez-la et recommencez");
+      } else if (const char* e = otaFileNameError(up.filename)) {
+        updateError = e;
       } else {
         Serial.printf_P(PSTR("OTA : réception de %s\r\n"), up.filename.c_str());
+#if defined(ESP32)
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) updateError = UPDATE_ERROR();   // Partition OTA libre entière
+#else
         // Toute la place libre (alignée sur un secteur) : la taille exacte est vérifiée par Update.end()
         uint32_t maxSize = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
-        if (!Update.begin(maxSize, U_FLASH)) updateError = Update.getErrorString();
+        if (!Update.begin(maxSize, U_FLASH)) updateError = UPDATE_ERROR();
+#endif
       }
       break;
 
     case UPLOAD_FILE_WRITE:
+      // Début du fichier : firmware prévu pour une autre puce refusé avant toute écriture en flash
+      if (!updateError.length() && Update.progress() == 0) {
+        if (const char* e = otaImageError(up.buf, up.currentSize)) updateError = e;
+      }
       if (!updateError.length() && Update.write(up.buf, up.currentSize) != up.currentSize)
-        updateError = Update.getErrorString();   // Ex. : le fichier n'est pas un firmware ESP8266
+        updateError = UPDATE_ERROR();   // Ex. : le fichier n'est pas un firmware
       break;
 
     case UPLOAD_FILE_END:
       if (!updateError.length()) {
-        if (Update.end(true)) Serial.printf_P(PSTR("OTA : %u octets écrits\r\n"), up.totalSize);
-        else updateError = Update.getErrorString();
+        if (Update.end(true)) Serial.printf_P(PSTR("OTA : %u octets écrits\r\n"), (unsigned)up.totalSize);
+        else updateError = UPDATE_ERROR();
       }
       break;
 
@@ -1093,7 +1230,7 @@ static void handleScan() {
     json += F("\",\"rssi\":");
     json += WiFi.RSSI(i);
     json += F(",\"open\":");
-    json += WiFi.encryptionType(i) == ENC_TYPE_NONE ? F("true}") : F("false}");
+    json += WiFi.encryptionType(i) == WIFI_OPEN ? F("true}") : F("false}");
   }
   json += ']';
   WiFi.scanDelete();
@@ -1115,11 +1252,11 @@ static void handleNotFound() {
 void webBegin(bool safe, const char* boot) {
   safeMode = safe;
   bootInfo = boot;
-  snprintf(token, sizeof(token), "%08x%08x", ESP.random(), ESP.random());
+  snprintf(token, sizeof(token), "%08x%08x", (unsigned)boardRandom(), (unsigned)boardRandom());
 
   uint32_t hash = 2166136261UL;                 // FNV-1a de la date de compilation
   for (const char* p = __DATE__ __TIME__; *p; p++) hash = (hash ^ (uint8_t)*p) * 16777619UL;
-  snprintf(assetTag, sizeof(assetTag), "%08x", hash);
+  snprintf(assetTag, sizeof(assetTag), "%08x", (unsigned)hash);
 
   server.on("/", HTTP_GET, handleRoot);
   server.on("/s.css", HTTP_GET, [] { sendAsset("text/css", CSS, sizeof(CSS) - 1); });

@@ -4,7 +4,7 @@
 #include <Arduino.h>
 
 #define CONFIG_MAGIC   0x4D424757UL // "MBGW"
-#define CONFIG_VERSION 1
+#define CONFIG_VERSION 2   // 2 : nom de la passerelle (une configuration 1 est reprise telle quelle)
 
 enum SerialFormat : uint8_t { FMT_8N1 = 0, FMT_8E1, FMT_8O1, FMT_8N2, FMT_COUNT };
 
@@ -18,6 +18,7 @@ struct GatewayConfig {
   uint32_t ip, gateway, subnet, dns;
   uint32_t baud;              // Vitesse Modbus RTU
   uint8_t  serialFormat;      // SerialFormat
+  char     name[33];          // Nom de la passerelle (vide = « Passerelle Modbus »)
   uint32_t crc;               // Doit rester le dernier champ
 };
 
@@ -28,6 +29,8 @@ bool configLoad();            // false si la flash est vide/corrompue (valeurs p
 bool configSave();
 const char* serialFormatName(uint8_t fmt);
 bool isValidBaud(uint32_t baud);
+const char* gatewayName();    // Nom affiché : celui des réglages, sinon « Passerelle Modbus »
+String gatewayHostname();     // Nom d'hôte DHCP tiré du nom (lettres, chiffres, tirets), sinon « modbus-gw »
 
 extern const uint32_t BAUD_RATES[];
 extern const size_t   BAUD_RATES_COUNT;

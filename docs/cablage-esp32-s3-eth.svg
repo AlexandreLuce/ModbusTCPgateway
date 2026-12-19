@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="590" viewBox="0 0 1140 590" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Câblage : Waveshare ESP32-S3-ETH reliée au réseau local par Ethernet, module RS485 alimenté en 3,3 V sur GPIO17 et GPIO16, bus RS485 vers l'équipement Modbus RTU">
+  <title>Câblage de la Waveshare ESP32-S3-ETH (Ethernet, module RS485 alimenté en 3,3 V)</title>
+  <rect x="0.5" y="0.5" width="1139" height="589" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+
+  <style>
+    .box{fill:#f6f8fa;stroke:#57606a;stroke-width:1.5}
+    .t{font-size:15px;font-weight:600;fill:#1f2328}
+    .s{font-size:12px;fill:#57606a}
+    .p{font-size:13px;fill:#1f2328;font-family:Consolas, Menlo, monospace}
+    .n{font-size:13px;fill:#1f2328}
+    .w{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+    .v3{stroke:#d97706}.gnd{stroke:#24292f}.tx{stroke:#0969da}.rx{stroke:#1a7f37}.bus{stroke:#8250df}.eth{stroke:#0e7490}
+    .dot{stroke:none}
+  </style>
+
+  <!-- Fils (dessinés d'abord, sous les boîtes) -->
+  <!-- 3,3 V : broche 3V3 de la carte -> VCC du module -->
+  <path class="w v3" d="M270 130 H560"/>
+  <text class="s" x="415" y="122" text-anchor="middle" fill="#b45309">3,3 V (régulateur de la carte)</text>
+  <!-- TX : GPIO17 -> DI -->
+  <path class="w tx" d="M270 190 H560"/>
+  <polygon points="408,184 420,190 408,196" fill="#0969da"/>
+  <!-- RX : RO -> GPIO16 -->
+  <path class="w rx" d="M270 240 H560"/>
+  <polygon points="422,234 410,240 422,246" fill="#1a7f37"/>
+  <!-- GND commun -->
+  <path class="w gnd" d="M270 300 H560"/>
+  <!-- Ethernet : RJ45 -> réseau local -->
+  <path class="w eth" d="M100 330 V400" stroke-width="5"/>
+  <text class="s" x="112" y="372">câble Ethernet</text>
+  <!-- Bus RS485 -->
+  <path class="w bus" d="M760 190 H900"/>
+  <path class="w bus" d="M760 240 H900"/>
+  <path class="w gnd" d="M760 300 H900" stroke-dasharray="6 5"/>
+  <text class="s" x="830" y="172" text-anchor="middle">paire torsadée</text>
+  <text class="s" x="830" y="320" text-anchor="middle">référence commune</text>
+  <text class="s" x="830" y="334" text-anchor="middle">(conseillée)</text>
+  <!-- Terminaisons 120 ohms aux deux extrémités du bus -->
+  <g fill="#8250df">
+    <circle class="dot" cx="795" cy="190" r="4"/><circle class="dot" cx="795" cy="240" r="4"/>
+    <circle class="dot" cx="865" cy="190" r="4"/><circle class="dot" cx="865" cy="240" r="4"/>
+  </g>
+  <path class="w bus" d="M795 190 V202 M795 228 V240 M865 190 V202 M865 228 V240" stroke-width="2"/>
+  <rect x="789" y="202" width="12" height="26" rx="2" fill="#ffffff" stroke="#8250df" stroke-width="2"/>
+  <rect x="859" y="202" width="12" height="26" rx="2" fill="#ffffff" stroke="#8250df" stroke-width="2"/>
+  <text class="s" x="795" y="262" text-anchor="middle">120 Ω</text>
+  <text class="s" x="865" y="262" text-anchor="middle">120 Ω</text>
+  <text class="s" x="795" y="277" text-anchor="middle">début</text>
+  <text class="s" x="865" y="277" text-anchor="middle">fin</text>
+  <!-- Coupure : le câble peut faire des centaines de mètres entre les deux extrémités -->
+  <g stroke-width="2" stroke-linecap="round">
+    <rect x="822" y="182" width="16" height="16" fill="#ffffff" stroke="none"/>
+    <rect x="822" y="232" width="16" height="16" fill="#ffffff" stroke="none"/>
+    <rect x="822" y="292" width="16" height="16" fill="#ffffff" stroke="none"/>
+    <path d="M821 197 L827 183 M833 197 L839 183 M821 247 L827 233 M833 247 L839 233" stroke="#8250df"/>
+    <path d="M821 307 L827 293 M833 307 L839 293" stroke="#24292f"/>
+  </g>
+
+  <!-- Waveshare ESP32-S3-ETH -->
+  <rect class="box" x="30" y="20" width="240" height="310" rx="8"/>
+  <text class="t" x="45" y="46">Waveshare ESP32-S3-ETH</text>
+  <text class="s" x="45" y="64">ESP32-S3, logique 3,3 V</text>
+  <text class="s" x="45" y="80">Ethernet W5500 + Wi-Fi</text>
+  <text class="p" x="260" y="134" text-anchor="end">3V3</text>
+  <text class="p" x="260" y="186" text-anchor="end">GPIO17</text>
+  <text class="s" x="260" y="202" text-anchor="end">TX du Modbus RTU</text>
+  <text class="p" x="260" y="236" text-anchor="end">GPIO16</text>
+  <text class="s" x="260" y="252" text-anchor="end">RX du Modbus RTU</text>
+  <text class="p" x="260" y="304" text-anchor="end">GND</text>
+  <!-- Prise RJ45 de la carte -->
+  <rect x="62" y="262" width="76" height="62" rx="4" fill="#ffffff" stroke="#0e7490" stroke-width="2"/>
+  <path d="M82 324 V312 H118 V324" fill="none" stroke="#0e7490" stroke-width="2"/>
+  <text class="p" x="100" y="284" text-anchor="middle">RJ45</text>
+  <text class="s" x="100" y="300" text-anchor="middle">W5500</text>
+  <text class="s" x="45" y="120">alimentation :</text>
+  <text class="s" x="45" y="136">USB-C 5 V</text>
+
+  <!-- Réseau local -->
+  <rect class="box" x="30" y="400" width="240" height="64" rx="8"/>
+  <text class="t" x="150" y="426" text-anchor="middle">Réseau local</text>
+  <text class="s" x="150" y="446" text-anchor="middle">box ou switch · prioritaire sur le Wi-Fi</text>
+
+  <!-- Module RS485 -->
+  <rect class="box" x="560" y="60" width="200" height="270" rx="8"/>
+  <text class="t" x="660" y="84" text-anchor="middle">Module RS485</text>
+  <text class="s" x="660" y="102" text-anchor="middle">alimenté en 3,3 V, sens automatique</text>
+  <text class="p" x="570" y="134">VCC</text>
+  <text class="p" x="570" y="186">DI</text>
+  <text class="s" x="570" y="202">entrée (TXD)</text>
+  <text class="p" x="570" y="236">RO</text>
+  <text class="s" x="570" y="252">sortie (RXD)</text>
+  <text class="p" x="570" y="304">GND</text>
+  <text class="p" x="750" y="194" text-anchor="end">A+</text>
+  <text class="p" x="750" y="244" text-anchor="end">B−</text>
+  <text class="p" x="750" y="304" text-anchor="end">GND</text>
+
+  <!-- Équipement -->
+  <rect class="box" x="900" y="110" width="210" height="220" rx="8"/>
+  <text class="t" x="1005" y="136" text-anchor="middle">Équipement</text>
+  <text class="t" x="1005" y="154" text-anchor="middle">Modbus RTU</text>
+  <text class="s" x="1005" y="171" text-anchor="middle">compteur, PAC, onduleur…</text>
+  <text class="p" x="910" y="194">A+</text>
+  <text class="p" x="910" y="244">B−</text>
+  <text class="p" x="910" y="304">GND</text>
+  <text class="s" x="1005" y="276" text-anchor="middle">autres équipements :</text>
+  <text class="s" x="1005" y="292" text-anchor="middle">en chaîne sur A/B</text>
+
+  <!-- Notes -->
+  <text class="n" x="300" y="420"><tspan font-weight="600">Module 3,3 V</tspan> (MAX3485, ou module « 3,3–5 V » alimenté en 3,3 V) : câblage direct, sans convertisseur.</text>
+  <text class="n" x="300" y="444"><tspan font-weight="600">Module 5 V</tspan> (MAX485) : sa sortie RO est en 5 V. Ajoutez le convertisseur de niveaux</text>
+  <text class="n" x="300" y="462">du schéma du D1 mini Pro : GPIO17 → LV1, GPIO16 → LV2, 3V3 → LV, 5 V (VBUS) → HV.</text>
+  <text class="n" x="300" y="486"><tspan font-weight="600">Terminaisons :</tspan> 120 Ω entre A et B, aux deux extrémités du bus seulement.</text>
+  <text class="n" x="30" y="520"><tspan font-weight="600">Réseau :</tspan> câble branché, la passerelle utilise l'Ethernet et coupe le Wi-Fi ; sans câble, elle passe au Wi-Fi configuré,</text>
+  <text class="n" x="30" y="538">puis ouvre son AP de secours après 2 minutes sans l'un ni l'autre.</text>
+  <text class="n" x="30" y="562"><tspan font-weight="600">Autres broches :</tspan> RS485_RX_PIN et RS485_TX_PIN dans platformio.ini. À éviter : 0 (BOOT), 4 à 7 (carte SD), 8 (caméra),</text>
+  <text class="n" x="30" y="580">9 à 14 (Ethernet), 19-20 (USB), 21 (LED), 33 à 37 (PSRAM), 43-44 (console).</text>
+</svg>
