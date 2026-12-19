@@ -146,7 +146,7 @@ const k3=$('k3');if(k3){k3.textContent=s[0]?pc(100*s[1]/s[0]):'–';k3.className
 const k4=$('k4');if(k4){k4.textContent=d.ri+' dBm';k4.className=d.ri<-80?'w':''}
 set('k5',Math.floor(d.up/86400)+' j '+Math.floor(d.up/3600)%24+' h');
 set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('rp',s[13]+' ('+s[14]+')');set('bz',s[3]);set('er',s[4]);set('bc',s[5]);
-set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('cr',s[15]);set('hp',d.hp+' octets');set('mb',d.mb+' octets');set('lp',(s[11]/1000).toFixed(1)+' ms');set('ov',s[12]);set('up',dur(d.up));
+set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('cr',s[15]);set('hp',d.hp+' octets');set('mb',d.mb+' octets');set('sk',d.sk+' octets');set('lp',(s[11]/1000).toFixed(1)+' ms (20 dernières s : '+(d.lr/1000).toFixed(1)+' ms)');set('ov',s[12]);set('up',dur(d.up));
 scanning=d.sc[0];
 const sc=scanning?'<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>':'';
 let h=sc+(d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réussite</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
@@ -288,6 +288,45 @@ static void sendMessagePage(const String& msg, bool ok, const String& extra = ""
   server.send(ok ? 200 : 400, F("text/html; charset=utf-8"), h);
 }
 
+// ---------- Envoi des réponses sans arrêter la passerelle ----------
+// Le tampon d'envoi TCP du cœur ESP8266 ne fait que 1 072 octets (lwIP « faible mémoire »). Écrire plus
+// d'un coup oblige le cœur à attendre les accusés de réception du navigateur, boucle principale arrêtée :
+// quelques dizaines de ms d'habitude, plus d'une seconde si un paquet Wi-Fi se perd (2,1 s mesurées sous
+// forte charge web). Ici on n'écrit que ce qui tient dans la place libre et, en attendant qu'elle se
+// libère, on continue de servir le bus RS485 et les clients Modbus TCP.
+
+static const size_t   SEND_PIECE_MIN = 512;    // Morceau minimal (sauf la fin) : peu de paquets en vol
+static const size_t   CHUNK_OVERHEAD = 8;      // Encadrement HTTP d'un morceau : "xxx\r\n" ... "\r\n"
+static const uint32_t SEND_STALL_MS  = 5000;   // Abandon si le navigateur n'accuse plus réception (comme le cœur)
+
+static size_t sendRoom() {
+  return (size_t)std::max(0, server.client().availableForWrite());
+}
+
+// Attend que le tampon d'envoi ait la place voulue, en servant la passerelle ; false si la connexion est perdue
+static bool waitRoom(size_t need) {
+  WiFiClient& c = server.client();
+  const uint32_t t0 = millis();
+  while (sendRoom() < need) {
+    if (!c.connected() || millis() - t0 > SEND_STALL_MS) return false;
+    if (!safeMode) gatewayLoop();   // Ne touche pas au serveur web : pas de réentrance
+    yield();                        // lwIP traite les accusés de réception
+  }
+  return true;
+}
+
+// Envoie len octets (en RAM ou en flash) de la réponse en cours ; false si la connexion est perdue
+static bool sendPieces(PGM_P p, size_t len) {
+  while (len) {
+    if (!waitRoom(std::min(len + CHUNK_OVERHEAD, SEND_PIECE_MIN))) return false;
+    const size_t n = std::min(len, sendRoom() - CHUNK_OVERHEAD);   // sendRoom() > CHUNK_OVERHEAD ici
+    server.sendContent_P(p, n);
+    p += n;
+    len -= n;
+  }
+  return true;
+}
+
 // Réponses envoyées en morceaux : le texte est accumulé dans h puis envoyé par blocs d'environ 1,5 Ko,
 // la réponse complète n'est jamais entièrement en mémoire.
 static void beginChunked(String& h, bool json = false) {
@@ -297,15 +336,17 @@ static void beginChunked(String& h, bool json = false) {
   server.send(200, json ? F("application/json") : F("text/html; charset=utf-8"), "");
 }
 
-static void flush(String& h, bool force = false) {
-  if (h.length() && (force || h.length() >= 1400)) {
-    server.sendContent(h);
-    h = "";   // La capacité réservée est conservée
-  }
+// true si h a été envoyé : la passerelle a pu tourner entre-temps (tables d'équipements et de registres modifiées)
+static bool flush(String& h, bool force = false) {
+  if (!h.length() || (!force && h.length() < 1400)) return false;
+  sendPieces(h.c_str(), h.length());
+  h = "";   // La capacité réservée est conservée
+  return true;
 }
 
 static void endChunked(String& h) {
   flush(h, true);
+  waitRoom(CHUNK_OVERHEAD);
   server.sendContent("");   // Fin de la réponse
 }
 
@@ -399,6 +440,7 @@ static void handleRoot() {
   h += F("</table></section><section class=\"card\"><h2>Système</h2><table class=\"kv\">");
   tableRow(h, F("Mémoire libre"), String(ESP.getFreeHeap()) + F(" octets"), "hp");
   tableRow(h, F("Plus grand bloc libre"), String(ESP.getMaxFreeBlockSize()) + F(" octets"), "mb");
+  tableRow(h, F("Pile libre au plus bas"), String(ESP.getFreeContStack()) + F(" octets"), "sk");
   tableRow(h, F("Boucle la plus lente"), F("&hellip;"), "lp");
   tableRow(h, F("Débordements série"), String(stats.serialOverflows), "ov");
   tableRow(h, F("En marche depuis"), uptimeStr(), "up");
@@ -552,6 +594,10 @@ static void handleData() {
   h += ESP.getFreeHeap();
   h += F(",\"mb\":");
   h += ESP.getMaxFreeBlockSize();
+  h += F(",\"sk\":");
+  h += ESP.getFreeContStack();   // Marge de pile minimale depuis le démarrage
+  h += F(",\"lr\":");
+  h += safeMode ? 0 : loopRecentMaxUs();
   const uint64_t st[] = {stats.requests, stats.responses, stats.timeouts, stats.busy, stats.errors, stats.broadcasts,
                          queueLength(), stats.queueMax, tcpClientCount(), TCP_MAX_CLIENTS, QUEUE_SIZE,
                          stats.loopMaxUs, stats.serialOverflows, stats.retries, stats.recovered, stats.connRefused};
@@ -625,6 +671,7 @@ static void handleData() {
   // s=N : seulement l'équipement N (la page n'affiche qu'un équipement à la fois s'il y en a plusieurs)
   const long only = server.arg("s").toInt();
   String withRegsList;             // Équipements ayant des registres mémorisés (pour le sélecteur)
+  uint8_t listed = 0;              // Dernier équipement ajouté à withRegsList (table triée par équipement)
   h += F("],\"reg\":[");
   first = true;
   for (uint16_t i = 0; i < regCount;) {
@@ -635,9 +682,10 @@ static void handleData() {
       j++;
       age = max(age, regAge(regs[j]));
     }
-    if (!i || regs[i].slave != regs[i - 1].slave) {
+    if (regs[i].slave != listed) {
+      listed = regs[i].slave;
       if (withRegsList.length()) withRegsList += ',';
-      withRegsList += regs[i].slave;
+      withRegsList += listed;
     }
     if (only > 0 && regs[i].slave != only) { i = j + 1; continue; }
     if (!first) h += ',';
@@ -650,8 +698,10 @@ static void handleData() {
     h += F(",[");
     for (uint16_t k = i; k <= j; k++) { if (k > i) h += ','; h += regs[k].value; }
     h += F("]]");
-    flush(h);
-    i = j + 1;
+    const RegValue last = regs[j];
+    // Pendant l'envoi, la passerelle a pu ajouter ou retirer des registres (la table se décale) :
+    // on reprend juste après le dernier registre envoyé, ni doublon ni débordement
+    i = flush(h) ? regIndexAfter(last.slave, last.fn, last.addr) : j + 1;
   }
 
   h += F("],\"rd\":[");
@@ -677,9 +727,11 @@ static void handleData() {
   endChunked(h);
 }
 
-static void sendAsset(const char* type, PGM_P content) {
+static void sendAsset(const char* type, PGM_P content, size_t len) {
   server.sendHeader(F("Cache-Control"), F("max-age=31536000, immutable"));
-  server.send_P(200, type, content);   // Envoyé directement depuis la flash, sans copie en RAM
+  server.setContentLength(len);
+  server.send(200, type, "");
+  sendPieces(content, len);   // Directement depuis la flash, sans copie en RAM ni arrêt de la passerelle
 }
 
 static bool parseIp(const char* name, uint32_t& out) {
@@ -931,8 +983,8 @@ void webBegin(bool safe, const char* boot) {
   snprintf(assetTag, sizeof(assetTag), "%08x", hash);
 
   server.on("/", HTTP_GET, handleRoot);
-  server.on("/s.css", HTTP_GET, [] { sendAsset("text/css", CSS); });
-  server.on("/a.js", HTTP_GET, [] { sendAsset("application/javascript", JS); });
+  server.on("/s.css", HTTP_GET, [] { sendAsset("text/css", CSS, sizeof(CSS) - 1); });
+  server.on("/a.js", HTTP_GET, [] { sendAsset("application/javascript", JS, sizeof(JS) - 1); });
   server.on("/favicon.ico", HTTP_GET, [] { server.send(204); });
   server.on("/data", HTTP_GET, handleData);
   server.on("/save", HTTP_POST, handleSave);

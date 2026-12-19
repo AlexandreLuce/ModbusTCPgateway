@@ -208,6 +208,10 @@ static uint16_t regLowerBound(uint32_t key) {
   return lo;
 }
 
+uint16_t regIndexAfter(uint8_t slave, uint8_t fn, uint16_t addr) {
+  return regLowerBound(regKey(slave, fn, addr) + 1);   // slave <= 247 : pas de dépassement
+}
+
 static bool regWatched(const RegValue& r) {
   for (const auto& w : watches)
     if (w.slave == r.slave && w.fn == r.fn && r.addr >= w.start && r.addr < w.start + w.count) return true;
@@ -318,6 +322,24 @@ static struct {
   uint32_t maxGapUs;
 } rx;
 static uint32_t prevLoopUs = 0;
+
+// Boucle la plus lente récemment : deux fenêtres de 10 s (la précédente et l'actuelle), pour voir
+// quand les arrêts se produisent, alors que stats.loopMaxUs garde le record depuis le démarrage
+static uint32_t loopWinUs[2] = {0, 0};
+static uint32_t loopWin = 0;
+
+static void loopWinRoll() {
+  const uint32_t w = uptimeSec() / 10;
+  if (w == loopWin) return;
+  loopWinUs[0] = w == loopWin + 1 ? loopWinUs[1] : 0;
+  loopWinUs[1] = 0;
+  loopWin = w;
+}
+
+uint32_t loopRecentMaxUs() {
+  loopWinRoll();
+  return max(loopWinUs[0], loopWinUs[1]);
+}
 
 const GarbledEvent* garbledEvent(uint8_t i) {
   if (i >= garbledCount) return nullptr;
@@ -543,7 +565,12 @@ static void regAgeCap() {
 void gatewayLoop() {
   // Avant rtu.task() : les octets reçus restent dans le tampon série jusqu'à la fin de la trame
   const uint32_t us = micros();
-  if (prevLoopUs && us - prevLoopUs > stats.loopMaxUs) stats.loopMaxUs = us - prevLoopUs;
+  if (prevLoopUs) {
+    const uint32_t gap = us - prevLoopUs;
+    if (gap > stats.loopMaxUs) stats.loopMaxUs = gap;
+    loopWinRoll();
+    if (gap > loopWinUs[1]) loopWinUs[1] = gap;
+  }
   if (S.overflow()) stats.serialOverflows++;
   const bool watching = pend.active;
   if (watching) {

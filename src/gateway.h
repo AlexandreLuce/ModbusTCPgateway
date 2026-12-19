@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.9.0"
+#define FW_VERSION "0.9.1"
 
 // ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 
@@ -28,6 +28,7 @@
 
 void gatewayBegin();
 void gatewayLoop();
+uint32_t loopRecentMaxUs();   // Boucle la plus lente sur les 10 à 20 dernières secondes (µs)
 
 // ---------- Compteurs ----------
 
@@ -133,6 +134,7 @@ inline uint16_t regAge(const RegValue& r) { return (uint16_t)(regSeconds() - r.s
 
 extern RegValue regs[REG_SLOTS];
 extern uint16_t regCount;
+uint16_t regIndexAfter(uint8_t slave, uint8_t fn, uint16_t addr);   // Premier registre situé après celui-ci
 
 // Lecture demandée depuis la page : relue tant que la page est ouverte
 struct Watch {

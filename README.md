@@ -15,8 +15,13 @@ Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP 
   - *Accueil* : indicateurs en direct, équipements du bus, connexion ;
   - *Registres* : valeurs lues par les clients (affichage par équipement, paires en Float32 ou entiers 32 bits)
     et lecture à la demande ;
-  - *Diagnostic* : compteurs, mémoire, détail des échecs par équipement, recherche d'équipements ;
+  - *Diagnostic* : compteurs, mémoire et pile, boucle la plus lente, détail des échecs par équipement,
+    recherche d'équipements ;
   - *Réglages* : Wi-Fi, IP, liaison série, mot de passe, mise à jour du firmware par le Wi-Fi (OTA), redémarrage.
+
+  Les pages sont envoyées par morceaux qui tiennent dans le petit tampon TCP de l'ESP8266 (1 Ko). En attendant
+  que le navigateur accuse réception, la passerelle continue de servir le bus et les clients Modbus TCP :
+  une page lente ou un paquet Wi-Fi perdu ne les retarde plus.
 - **Conçue pour fonctionner sans surveillance**. La passerelle n'utilise que des durées calculées par différence,
   si bien qu'elle continue de fonctionner quand `millis()` repasse à 0 au bout de 49,7 jours, et ses compteurs
   sont sur 64 bits. Elle comporte aussi :

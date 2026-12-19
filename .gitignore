@@ -11,6 +11,9 @@ include/secrets.h
 __pycache__/
 *.pyc
 
+# Sauvegardes de la flash des cartes (tools/usb_flash.py) : peuvent contenir des identifiants Wi-Fi
+backup/
+
 # Firmwares compilés hors de .pio
 *.bin
 *.bin.gz

@@ -9,7 +9,7 @@ Phases (durée des phases de charge réglable avec --minutes) :
   5. endurance      : charge réaliste (page ouverte + 1 client à ~2 requêtes/s), tendance de la mémoire
   6. récupération   : observation seule (1 min)
 L'essai utilise au plus 3 connexions Modbus : la passerelle en accepte 4, une reste à vos autres clients.
-Pendant tout l'essai : mémoire, boucle la plus lente, débordements série, répétitions, redémarrages.
+Pendant tout l'essai : mémoire, pile, boucle la plus lente, débordements série, répétitions, redémarrages.
 
 Uniquement des LECTURES sur le bus (fonction 03) : aucun effet sur les équipements. Les autres clients Modbus
 reçoivent des réponses plus lentes, voire « occupé » (0x06), pendant les phases 2 à 4.
@@ -191,7 +191,9 @@ def monitor():
                                 loop_max_ms=round(st[11] / 1000, 1), overflows=st[12], requests=st[0], responses=st[1],
                                 timeouts=st[2], busy=st[3], retries=st[13], recovered=st[14], refused=st[15],
                                 dev_requests=dev[4], dev_responses=dev[3], dev_failed=dev[7], dev_garbled=dev[8],
-                                dev_retries=dev[10], dev_recovered=dev[11], conns=st[8]))
+                                dev_retries=dev[10], dev_recovered=dev[11], conns=st[8],
+                                # Depuis 0.9.1 : marge de pile minimale et boucle la plus lente des 10 à 20 dernières s
+                                stack=d.get("sk"), loop_recent_ms=round(d["lr"] / 1000, 1) if "lr" in d else None))
         except Exception:
             samples.append(dict(t=round(t, 1), phase=phase[0], up=None))
         mon_ev.wait(10)
@@ -250,7 +252,10 @@ for name, t0, t1 in phase_times:
                lat_p50=pct(lat, .5), lat_p95=pct(lat, .95), lat_p99=pct(lat, .99), lat_max=round(1000 * lat[-1]) if lat else None,
                web=c["web"], web_err=c["web_err"], web_p50=pct(wl, .5), web_p95=pct(wl, .95),
                heap_min=min(s["heap"] for s in ss) if ss else None, block_min=min(s["block"] for s in ss) if ss else None,
-               loop_max_ms=max(s["loop_max_ms"] for s in ss) if ss else None,
+               # Boucle la plus lente de la phase (firmware >= 0.9.1), sinon record depuis le démarrage
+               loop_max_ms=(max(s["loop_recent_ms"] for s in ss) if ss[0].get("loop_recent_ms") is not None
+                            else max(s["loop_max_ms"] for s in ss)) if ss else None,
+               stack_min=min(s["stack"] for s in ss) if ss and ss[0].get("stack") is not None else None,
                overflows=delta("overflows"), bus_requests=delta("dev_requests"), bus_failed=delta("dev_failed"),
                bus_garbled=delta("dev_garbled"), retries=delta("dev_retries"), recovered=delta("dev_recovered"),
                refused=delta("refused"), gw_busy=delta("busy"))
@@ -291,6 +296,12 @@ last = [s for s in good if s["phase"] == "récupération"]
 if len(last) >= 2:
     req = last[-1]["dev_requests"] - last[0]["dev_requests"]; miss = last[-1]["dev_failed"] - last[0]["dev_failed"]
     check("Récupération : équipement %d servi normalement" % a.unit, req > 0 and miss <= max(2, req // 100), "%d requêtes, %d échec(s)" % (req, miss))
+stacks = [s["stack"] for s in good if s.get("stack") is not None]
+if stacks:
+    check("Pile : marge toujours > 1 Ko", min(stacks) > 1024, "%d octets au plus bas" % min(stacks))
+recent = [s["loop_recent_ms"] for s in good if s.get("loop_recent_ms") is not None]
+if recent:   # Au-delà du délai RTU (1 s), un client Modbus TCP risque d'abandonner une requête
+    check("Boucle : aucun arrêt de plus d'1 s", max(recent) < 1000, "%.1f ms au plus long" % max(recent))
 check("Débordements du port série", max(s["overflows"] for s in good) == 0, "%d" % max(s["overflows"] for s in good))
 if trend is not None:
     check("Endurance : mémoire stable", abs(trend) < 2000, "%+d octets/heure" % trend)
