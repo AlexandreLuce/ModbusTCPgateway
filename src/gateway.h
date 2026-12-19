@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.8.1"
+#define FW_VERSION "0.8.2"
 
 // ---------- Dimensionnement (prévu pour 2 équipements sur le bus) ----------
 
@@ -44,7 +44,9 @@ uint8_t queueLength();      // Requêtes en attente
 
 // ---------- Équipements du bus RS485 ----------
 
-enum SlaveResult : uint8_t { SR_NONE = 0, SR_OK, SR_EXCEPTION, SR_TIMEOUT };
+// SR_TIMEOUT : rien reçu avant le délai ; SR_GARBLED : des octets sont arrivés mais aucune trame valide
+// (CRC faux, trame tronquée) : parasites sur le bus, câblage, terminaison ou réception série
+enum SlaveResult : uint8_t { SR_NONE = 0, SR_OK, SR_EXCEPTION, SR_TIMEOUT, SR_GARBLED };
 
 // Suivi d'un esclave RTU : rempli par les requêtes des clients TCP, la page et la recherche
 struct SlaveStats {
@@ -55,7 +57,8 @@ struct SlaveStats {
   uint32_t requests;       // Requêtes envoyées
   uint32_t responses;      // Réponses reçues (exceptions comprises)
   uint32_t exceptions;     // Réponses en exception (l'équipement répond mais refuse la requête)
-  uint32_t timeouts;       // Pas de réponse
+  uint32_t timeouts;       // Pas de réponse valide avant le délai (abîmées comprises)
+  uint32_t garbled;        // Dont : des octets reçus, mais aucune trame valide (réponse abîmée)
   uint32_t lastSeen;       // uptimeSec() de la dernière réponse
   uint32_t lastUsed;       // uptimeSec() de la dernière activité (le plus ancien est remplacé si la table est pleine)
 };

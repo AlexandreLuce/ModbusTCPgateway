@@ -117,7 +117,7 @@ hx=(v,n)=>v.toString(16).toUpperCase().padStart(n,'0'),
 ago=s=>s<0?'jamais':s<60?s+' s':s<3600?Math.floor(s/60)+' min':s<86400?Math.floor(s/3600)+' h':Math.floor(s/86400)+' j',
 dur=s=>Math.floor(s/86400)+'j '+String(Math.floor(s/3600)%24).padStart(2,'0')+'h '+String(Math.floor(s/60)%60).padStart(2,'0')+'m '+String(s%60).padStart(2,'0')+'s',
 tok='<input type="hidden" name="t" value="'+T+'">',
-badge=(r,e)=>r==1?'<span class="b bok">Répond</span>':r==2?'<span class="b bex" title="L\'équipement répond mais refuse la requête : '+(EX[e]||'exception')+'">Exception '+hx(e,2)+'</span>':r==3?'<span class="b ber">Muet</span>':'–',
+badge=(r,e)=>r==1?'<span class="b bok">Répond</span>':r==2?'<span class="b bex" title="L\'équipement répond mais refuse la requête : '+(EX[e]||'exception')+'">Exception '+hx(e,2)+'</span>':r==3?'<span class="b ber">Muet</span>':r==4?'<span class="b ber" title="Des octets sont arrivés mais aucune trame valide (CRC faux) : parasites, câblage, terminaison">Réponse abîmée</span>':'–',
 dv=new DataView(new ArrayBuffer(4));
 function flt(h,l){dv.setUint16(0,h);dv.setUint16(2,l);const f=dv.getFloat32(0),a=Math.abs(f);
 if(!isFinite(f)||(!((h>>7)&255)&&f))return'';return a&&(a>=1e7||a<1e-3)?f.toExponential(3):f.toFixed(a>=1000?1:a>=10?2:4)}
@@ -127,8 +127,8 @@ set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('bz',
 set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('up',dur(d.up));set('hp',d.hp+' octets (bloc max '+d.mb+')');set('ri',d.ri+' dBm');
 scanning=d.sc[0];let h='';
 if(scanning)h+='<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>';
-h+=d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réponses</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
-'<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+v[3]+'/'+v[4]+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
+h+=d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réponses</th><th title="Pas de réponse valide avant le délai, dont réponses abîmées (octets reçus, CRC faux)">Sans réponse</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
+'<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+v[3]+'/'+v[4]+'</td><td>'+(v[7]?v[7]+' <span class="neg">('+(v[4]?(100*v[7]/v[4]).toFixed(2):0)+' %, dont '+v[8]+' abîmée'+(v[8]>1?'s':'')+')</span>':'0')+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
 :'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche ci-dessous.</div>';
 $('bus').innerHTML=h;
 if(!d.reg)return;
@@ -530,6 +530,9 @@ static void handleData() {
     h += s->lastRttMs;      h += ',';
     if (s->responses) h += now - s->lastSeen;
     else h += F("-1");
+    h += ',';
+    h += s->timeouts;       h += ',';
+    h += s->garbled;
     h += ']';
   }
 

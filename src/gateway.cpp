@@ -288,6 +288,7 @@ static struct {
   uint8_t  unit, fn;
   uint16_t start, count;
   uint32_t sentAt;
+  bool     gotBytes;   // Des octets sont arrivés sur le bus pendant l'attente de la réponse
 } pend;
 
 // Silence après une diffusion. Par différence de temps : l'ancienne comparaison
@@ -304,6 +305,7 @@ static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
   pend.count  = len >= 5 ? pdu[3] << 8 | pdu[4] : 0;
   pend.origin = origin;
   pend.sentAt = nowMs();
+  pend.gotBytes = false;
   pend.active = true;
   if (!rtu.rawRequest(unit, pdu, len, cbRtuTrans)) {
     pend.active = false;
@@ -320,18 +322,20 @@ static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
 // Fin de transaction RTU (appelé par la bibliothèque) : si la requête est encore en cours, pas de réponse
 static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
   if (!pend.active) return true;
+  const uint8_t result = pend.gotBytes ? SR_GARBLED : SR_TIMEOUT;
   if (SlaveStats* s = slaveStats(pend.unit, false)) {
     s->timeouts++;
-    s->lastResult = SR_TIMEOUT;
+    if (pend.gotBytes) s->garbled++;
+    s->lastResult = result;
   }
   if (pend.origin == FROM_WATCH)
-    if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) w->lastResult = SR_TIMEOUT;
+    if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) w->lastResult = result;
   if (pend.origin == FROM_TCP) {
     // Réponse "l'esclave n'a pas répondu" (0x0B) prévue par la norme, au lieu de laisser le client attendre
     if (event == Modbus::EX_TIMEOUT) stats.timeouts++;
     else stats.errors++;
     tcpException(pend.slot, pend.gen, pend.tid, pend.unit, pend.fn, EXC_NO_RESPONSE);
-    Serial.printf("RTU : pas de réponse de l'esclave %u (%02X)\r\n", pend.unit, event);
+    Serial.printf("RTU : %s de l'esclave %u (%02X)\r\n", pend.gotBytes ? "réponse abîmée" : "pas de réponse", pend.unit, event);
   }
   pend.active = false;
   return true;
@@ -474,6 +478,8 @@ static void regAgeCap() {
 }
 
 void gatewayLoop() {
+  // Avant rtu.task() : les octets reçus restent dans le tampon série jusqu'à la fin de la trame
+  if (pend.active && S.available()) pend.gotBytes = true;
   rtu.task();       // Réponse RTU -> client TCP au plus tôt
   tcpAccept();
   tcpPoll();

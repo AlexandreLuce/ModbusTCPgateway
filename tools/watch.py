@@ -37,7 +37,8 @@ while time.time() < end:
         if a.unit:
             dev = {v[0]: v for v in d["dev"]}.get(a.unit)
             ages = [r[3] for r in d.get("reg", []) if r[0] == a.unit]
-            line += "  équipement %d : %s" % (a.unit, "%d/%d réponses, vu il y a %ss" % (dev[3], dev[4], dev[6]) if dev else "absent")
+            line += "  équipement %d : %s" % (a.unit, "%d/%d réponses, %d sans réponse dont %d abîmées, vu il y a %ss" % (
+                dev[3], dev[4], dev[7], dev[8], dev[6]) if dev else "absent")
             if ages:
                 line += ", %d registres, le plus ancien lu il y a %ss" % (
                     sum(len(r[4]) for r in d["reg"] if r[0] == a.unit), max(ages))

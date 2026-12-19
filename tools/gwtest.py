@@ -72,8 +72,8 @@ class Gateway:
         return json.loads(body)
 
     def device(self, addr):
-        """Entrée de l'équipement dans /data : [adresse, état, exception, réponses, requêtes, ms, âge] ou None.
-        État : 1 répond, 2 exception, 3 muet."""
+        """Entrée de l'équipement dans /data : [adresse, état, exception, réponses, requêtes, ms, âge,
+        sans réponse, dont abîmées] ou None. État : 1 répond, 2 exception, 3 muet, 4 réponse abîmée."""
         return next((d for d in self.data()["dev"] if d[0] == addr), None)
 
     def wait_back(self, t_max=60):
