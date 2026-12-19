@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.9.1"
+#define FW_VERSION "0.9.2"
 
 // ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 
@@ -16,13 +16,16 @@
 #define QUEUE_SIZE        8     // Requêtes TCP en attente du bus RS485
 #define QUEUE_MAX_WAIT_MS 3000  // Au-delà, le client a abandonné : réponse "occupé" sans interroger le bus
 #define BROADCAST_GAP_MS  100   // Silence après une diffusion (temps de traitement des esclaves)
+#define RTU_TURNAROUND_US 5000  // Pause entre une réponse et la requête suivante, en plus des 3,5 caractères de la
+                                // norme : une PAC LG Therma V ignore une requête qui suit sa réponse de trop près
+                                // (1 ms suffit à 9600 bauds ; 5 ms par sécurité, sans effet sur un bus peu chargé)
 #define MAX_SLAVES        8     // Équipements suivis (table des équipements, résultats de recherche compris)
 #define REG_SLOTS         1024  // Registres mémorisés, partagés entre les équipements : l'un peut en utiliser bien
                                 // plus que les autres (8 octets chacun, 8 Ko ; ex. 4 équipements de 250 registres).
                                 // Au-delà, le plus anciennement lu est remplacé.
 #define REG_PER_RESPONSE  125   // Registres mémorisés au plus par réponse (maximum Modbus pour une lecture)
 #define WATCH_MAX_REGS    125   // Registres au plus par lecture demandée depuis la page (bits : 128)
-#define WATCH_MAX         6     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
+#define WATCH_MAX         8     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
 #define TCP_KEEPALIVE_S   60    // Connexion TCP muette depuis 60 s : sondée, puis fermée si le client a disparu
 #define REG_AGE_MAX       43200 // Âge des registres plafonné à 12 h (horodatage sur 16 bits, voir regSeconds)
 

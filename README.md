@@ -7,14 +7,19 @@ Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP 
   Les requêtes attendent dans une file de 8, et chaque réponse repart sur la connexion d'origine.
   Quand les 4 emplacements sont pris, une connexion inactive depuis plus de 30 s cède sa place ;
   un client actif n'est jamais coupé.
-- **Bus RS485** : une requête à la fois, 3 équipements ou plus. Une lecture dont la réponse arrive abîmée
+- **Bus RS485** : une requête à la fois, 3 équipements ou plus. La passerelle laisse 5 ms de silence entre une
+  réponse et la requête suivante, en plus des 3,5 caractères de la norme : certains équipements, comme les PAC
+  LG Therma V, ignorent une requête qui suit leur réponse de trop près. Une lecture dont la réponse arrive abîmée
   (octets perdus à la réception série) est relue une fois aussitôt. Les exceptions standard sont renvoyées au client :
   `0x0B` si l'esclave ne répond pas, `0x06` si la passerelle est occupée, `0x0A` pour une adresse invalide,
   `0x05` après une diffusion.
 - **Page web**, en quatre onglets :
   - *Accueil* : indicateurs en direct, équipements du bus, connexion ;
   - *Registres* : valeurs lues par les clients (affichage par équipement, paires en Float32 ou entiers 32 bits)
-    et lecture à la demande ;
+    et lecture à la demande. Pour une PAC LG Therma V (RS485 intégré, 9600 8N1), le choix « PAC LG Therma V »
+    en haut de la fiche de l'équipement affiche les valeurs avec leur nom et leur unité : fonctionnement, eau,
+    consignes, circuit frigorifique. La page demande alors elle-même les lectures nécessaires, en lecture seule.
+    Le choix est mémorisé par le navigateur ;
   - *Diagnostic* : compteurs, mémoire et pile, boucle la plus lente, détail des échecs par équipement,
     recherche d'équipements ;
   - *Réglages* : Wi-Fi, IP, liaison série, mot de passe, mise à jour du firmware par le Wi-Fi (OTA), redémarrage.

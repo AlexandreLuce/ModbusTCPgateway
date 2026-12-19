@@ -74,7 +74,11 @@ th{text-align:left;color:var(--muted);font-weight:500;font-size:.78em}
 input[type=file]{padding:8px;margin-bottom:10px}progress{width:100%;height:8px;margin-top:12px;display:none;accent-color:var(--acc)}
 .devs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
 .dev{background:rgba(11,19,36,.7);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
-.run{margin-top:12px}.run summary{font-size:.8em;color:var(--muted);padding:4px 0}.run summary b{color:var(--text);font-weight:600}
+.run{margin-top:12px}
+.dh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.dh h3{margin:0}.dh select{width:auto;padding:5px 9px;font-size:.82em}
+.prof{display:grid;gap:4px 22px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));margin:8px 0 2px}
+.prof h4{font-size:.7em;text-transform:uppercase;letter-spacing:.12em;color:var(--acc);margin:10px 0 2px;font-weight:650}
+.prof td.o{color:var(--muted);font-weight:400}.run summary{font-size:.8em;color:var(--muted);padding:4px 0}.run summary b{color:var(--text);font-weight:600}
 .f{color:var(--acc);font-weight:650}.neg{color:var(--muted);font-size:.85em}
 .x{padding:1px 9px;font-size:.85em;margin-left:8px}
 .wl{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:.88em}
@@ -138,6 +142,35 @@ det=(k,def,sum,body)=>'<details data-k="'+k+'"'+((k in ds?ds[k]:def)?' open':'')
 function flt(h,l){dv.setUint16(0,h);dv.setUint16(2,l);const f=dv.getFloat32(0),a=Math.abs(f);
 if(!isFinite(f)||(!((h>>7)&255)&&f))return'';return a&&(a>=1e7||a<1e-3)?f.toExponential(3):f.toFixed(a>=1000?1:a>=10?2:4)}
 function set(i,v){const e=$(i);if(e)e.textContent=v}
+// ---- Profils : registres connus d'un modèle, affichés avec nom, unité et échelle (lecture seule) ----
+// g : groupes [titre, [[fonction, adresse, nom, format]]] ; fonction 0 = valeur calculée ; w : plages relues
+const MA=['Arrêt','Marche'],tC=v=>v<=-649||v>=3000?'sonde absente':(v/10).toFixed(1)+' °C',
+PR={lg:{n:'PAC LG Therma V',w:[[1,0,4],[2,0,17],[3,0,10],[4,0,14],[4,16,9]],
+h:"D'après la table Modbus LG des Therma V à RS485 intégré (9600 8N1). Valeurs relues toutes les 2,5 s tant que cette page est ouverte, sans rien écrire dans la PAC.",g:[
+['Fonctionnement',[[1,0,'Chauffage / rafraîchissement',MA],[3,0,'Mode demandé',{0:'Rafraîchissement',3:'Auto',4:'Chauffage'}],
+[4,1,'Groupe extérieur',["À l'arrêt",'Rafraîchit','Chauffe']],[2,3,'Compresseur',MA],[2,1,'Circulateur',MA],[2,4,'Dégivrage',['Non','En cours']],
+[2,10,'Appoint électrique 1',MA],[2,11,'Appoint électrique 2',MA],[1,2,'Mode silencieux',MA],[4,0,'Défaut',v=>v?'CH'+String(v).padStart(2,'0'):'Aucun']]],
+['Eau',[[4,3,'Départ (sortie PAC)',tC],[4,2,'Retour (entrée PAC)',tC],[4,8,'Débit',v=>(v/10).toFixed(1)+' L/min'],
+[0,0,'Puissance thermique (calculée)',g=>{const q=g(4,8),o=g(4,3),i=g(4,2);return q&&o&&i&&o[0]>-649&&i[0]>-649?(q[0]/600*4.186*(o[0]-i[0])/10).toFixed(1)+' kW':'–'}],
+[4,12,'Extérieur',tC],[4,7,'Ambiance circuit 1',tC],[4,5,'Ballon eau chaude',tC]]],
+['Consignes',[[3,1,'Régulation sur',['Température de départ','Température de retour',"Température d'ambiance"]],[3,2,'Consigne circuit 1',tC],
+[1,1,'Eau chaude sanitaire',MA],[3,8,'Consigne eau chaude',tC]]],
+['Circuit frigorifique',[[4,24,'Compresseur',v=>v+' Hz ('+v*60+' tr/min)'],[4,22,'Haute pression',v=>(v/100).toFixed(2)+' bar'],
+[4,23,'Basse pression',v=>(v/100).toFixed(2)+' bar'],[4,19,'Refoulement',tC],[4,18,'Aspiration',tC],[4,16,'Liquide',tC],
+[4,20,'Entrée évaporateur',tC],[4,21,'Sortie évaporateur',tC]]]]}},
+asked={},prOf=k=>PR[localStorage['mbpr'+k]];
+// Ajouts et suppressions de lectures envoyés l'un après l'autre (l'ESP8266 accepte peu de connexions à la fois)
+let pq=Promise.resolve();const post=(u,b)=>pq=pq.then(()=>fetch(u+'?j=1',{method:'POST',body:new URLSearchParams(b)})).catch(()=>null);
+function profView(k,runs){const p=prOf(k);if(!p)return'';const m={};
+runs.forEach(r=>r[4].forEach((x,i)=>m[r[1]+':'+(r[2]+i)]=[r[1]>2&&x>32767?x-65536:x,r[3]]));
+const g=(f,a)=>m[f+':'+a];
+return'<div class="prof">'+p.g.map(([t,l])=>'<div><h4>'+t+'</h4><table class="kv">'+l.map(([f,a,n,fm])=>{let v='–',c='';
+if(!f)v=fm(g);else{const e=g(f,a);if(e){v=typeof fm=='function'?fm(e[0]):fm[e[0]]??e[0];if(e[1]>30)c=' class="o" title="Lu il y a '+ago(e[1])+'"'}}
+return'<tr><td>'+n+'</td><td'+c+'>'+v+'</td></tr>'}).join('')+'</table></div>').join('')+'</div><div class="hint">'+p.h+'</div>'}
+// Plages du profil demandées en lecture une fois (relues par la passerelle tant que la page est ouverte)
+function profWatch(d){d.dev.forEach(v=>{const k=v[0],p=prOf(k);if(p)p.w.forEach(([f,a,n])=>{const id=k+':'+f+':'+a+':'+n;
+if(asked[id]||d.w.some(w=>w[1]==k&&w[2]==f&&w[3]==a&&w[4]==n))return;asked[id]=1;
+post('/regwatch',{t:T,slave:k,fn:f,start:a,count:n}).then(r=>{if(!r)delete asked[id]})})})}   // Réseau coupé : redemandée
 function render(d){const s=d.st,now=Date.now();last=d;
 if(pv&&now>pv[0])set('k1',((s[0]-pv[1])*1000/(now-pv[0])).toFixed(1));pv=[now,s[0]];
 const on=d.dev.filter(v=>(v[1]==1||v[1]==2)&&v[6]>=0&&v[6]<60).length;set('k2',on+' / '+d.dev.filter(v=>v[3]).length);
@@ -168,19 +201,28 @@ if(sel&&d.rd.indexOf(sel)<0&&d.rd.length)sel=0;
 const ch=$('chips');if(ch)ch.innerHTML=d.rd.length>1?'<button type="button" data-sel="0"'+(sel?'':' class="on"')+'>Tous</button>'+
 d.rd.map(k=>'<button type="button" data-sel="'+k+'"'+(sel==k?' class="on"':'')+'>Équipement '+k+'</button>').join(''):'';
 const by={};d.reg.forEach(r=>(by[r[0]]=by[r[0]]||[]).push(r));
-h=Object.keys(by).length?'<div class="devs">'+Object.keys(by).map(k=>'<div class="dev"><h3>Équipement '+k+'</h3>'+by[k].map(r=>{
+profWatch(d);
+h=Object.keys(by).length?'<div class="devs">'+Object.keys(by).map(k=>{const p=prOf(k),raw=by[k].map(r=>{
 const v=r[4],a=r[2],n=v.length;let t='<table class="num mono">';
 if(r[1]>2){t+='<tr><th>Reg.</th><th>Valeur</th><th>Hexa</th><th>'+FM[fm]+'</th></tr>';
 v.forEach((x,i)=>{t+='<tr><td>'+(a+i)+'</td><td>'+x+(x>32767?' <span class="neg">('+(x-65536)+')</span>':'')+'</td><td>'+hx(x,4)+'</td><td class="f">'+(i%2==0&&i+1<n?pair(x,v[i+1]):'')+'</td></tr>'})}
 else for(let i=0;i<n;i+=8)t+='<tr><td>'+(a+i)+'</td><td colspan="3">'+v.slice(i,i+8).join(' ')+'</td></tr>';
-return '<div class="run">'+det(k+'-'+r[1]+'-'+a,1,'<b>'+FN[r[1]]+' '+a+(n>1?' – '+(a+n-1):'')+'</b> · '+n+' reg. · il y a '+(r[3]>=43200?'plus de 12 h':ago(r[3])),t+'</table>')+'</div>'}).join('')+'</div>').join('')+'</div>'
+return '<div class="run">'+det(k+'-'+r[1]+'-'+a,1,'<b>'+FN[r[1]]+' '+a+(n>1?' – '+(a+n-1):'')+'</b> · '+n+' reg. · il y a '+(r[3]>=43200?'plus de 12 h':ago(r[3])),t+'</table>')+'</div>'}).join('');
+return '<div class="dev'+(p?' wide':'')+'"><div class="dh"><h3>Équipement '+k+(p?' · '+p.n:'')+'</h3><select data-pr="'+k+'" title="Affichage des registres">'+
+'<option value="">Registres bruts</option>'+Object.keys(PR).map(x=>'<option value="'+x+'"'+(p==PR[x]?' selected':'')+'>'+PR[x].n+'</option>').join('')+'</select></div>'+
+(p?profView(k,by[k])+'<div class="run">'+det(k+'-raw',0,'<b>Registres bruts</b>',raw)+'</div>':raw)+'</div>'}).join('')+'</div>'
 :'<div class="empty">Aucun registre lu pour l\'instant.</div>';
 if(d.w.length)h+='<h3 style="margin-top:18px">Lectures demandées depuis cette page</h3>'+d.w.map(w=>'<div class="wl"><span>Équipement '+w[1]+' · '+FN[w[2]]+' '+w[3]+(w[4]>1?' – '+(w[3]+w[4]-1):'')+' '+badge(w[5],w[6])+
 '</span><form data-ajax method="post" action="/regdel">'+tok+'<input type="hidden" name="i" value="'+w[0]+'"><button class="x" title="Ne plus lire">×</button></form></div>').join('');
+const ae=document.activeElement;if(ae&&ae.dataset&&ae.dataset.pr!=null)return;   // Liste d'affichage ouverte : pas de mise à jour
 $('regs').innerHTML=h}
 function refresh(){clearTimeout(tm);if(!$('bus'))return;fetch(tab=='reg'?'/data'+(sel?'?s='+sel:''):'/data?r=0').then(r=>{if(!r.ok)throw 0;return r.json()}).then(render).catch(()=>{}).finally(()=>tm=setTimeout(refresh,scanning?1000:2500))}
 document.addEventListener('submit',e=>{const f=e.target;if(!('ajax' in f.dataset))return;e.preventDefault();
 fetch(f.action+'?j=1',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.ok?refresh():r.text().then(t=>{document.open();document.write(t);document.close()}))});
+document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.pr;if(k==null)return;const o=prOf(k);
+if(e.target.value)localStorage['mbpr'+k]=e.target.value;else delete localStorage['mbpr'+k];
+if(o&&last&&last.w)last.w.filter(w=>w[1]==k&&o.w.some(([f,a,n])=>w[2]==f&&w[3]==a&&w[4]==n)).forEach(w=>post('/regdel',{t:T,i:w[0]}));
+Object.keys(asked).forEach(x=>{if(x.split(':')[0]==k)delete asked[x]});e.target.blur();pq.then(refresh)});
 document.addEventListener('toggle',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)ds[k]=e.target.open},true);
 document.addEventListener('click',e=>{const c=e.target.closest('[data-sel]');if(!c)return;sel=+c.dataset.sel;localStorage.mbsel=sel;
 const si=document.querySelector('input[name=slave]');if(sel&&si)si.value=sel;refresh()});

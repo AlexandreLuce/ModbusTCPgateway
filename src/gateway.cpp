@@ -360,6 +360,7 @@ static uint16_t expectedLength(uint8_t fn, uint16_t count) {
 // (int32_t)(millis() - busFreeAt) < 0 bloquait le bus au bout de 24,8 jours sans diffusion.
 static bool     busQuiet = false;
 static uint32_t busQuietSince = 0;
+static uint32_t busFreeUs = 0;   // Fin de la dernière transaction (réponse reçue ou délai écoulé)
 
 static bool cbRtuTrans(Modbus::ResultCode event, uint16_t transactionId, void* data);
 
@@ -402,6 +403,7 @@ static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
     if (!pend.retried && pend.fn >= 1 && pend.fn <= 4 && pend.origin != FROM_SCAN) {
       retryNow = true;
       pend.active = false;
+      busFreeUs = micros();
       return true;
     }
   }
@@ -421,6 +423,7 @@ static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
     Serial.printf_P(PSTR("RTU : %s de l'esclave %u (%02X)\r\n"), pend.gotBytes ? "réponse abîmée" : "pas de réponse", pend.unit, event);
   }
   pend.active = false;
+  busFreeUs = micros();
   return true;
 }
 
@@ -462,6 +465,7 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
     Serial.printf_P(PSTR("Équipement trouvé à l'adresse %u\r\n"), pend.unit);
   }
   pend.active = false;
+  busFreeUs = micros();
   return Modbus::EX_SUCCESS;   // Traitement terminé : la bibliothèque n'a rien d'autre à faire de la trame
 }
 
@@ -598,6 +602,7 @@ void gatewayLoop() {
   if (busQuiet && nowMs() - busQuietSince < BROADCAST_GAP_MS) return;
   busQuiet = false;
   if (pend.active) return;
+  if (micros() - busFreeUs < RTU_TURNAROUND_US) return;   // Laisse l'équipement se remettre en écoute
   if (retryNow) {
     retryNow = false;
     uint8_t req[] = {pend.fn, (uint8_t)(pend.start >> 8), (uint8_t)pend.start, (uint8_t)(pend.count >> 8), (uint8_t)pend.count};
