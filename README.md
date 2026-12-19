@@ -12,6 +12,13 @@ Modbus RTU sur un bus RS485. Deux cartes au choix :
 
 Les deux cartes ont la même page web et les mêmes fonctions.
 
+> **In English:** Modbus TCP to Modbus RTU (RS485) gateway firmware for a Wemos D1 mini Pro (ESP8266, Wi-Fi) or a
+> Waveshare ESP32-S3-ETH (W5500 Ethernet, Wi-Fi fallback). It serves Modbus TCP on port 502 to several clients at
+> once and queues their requests to the RS485 bus. The built-in web interface (in French) shows live register values,
+> with device profiles for the LG Therma V heat pump, the WAGO 879-3020 energy meter and the Growatt SPF 6000 ES Plus
+> inverter. Ready-to-flash binaries are in the
+> [releases](https://github.com/AlexandreLuce/ModbusTCPgateway/releases/latest).
+
 <p align="center"><img src="docs/img/interface-accueil.png" alt="Page d'accueil de l'interface web : réussite des requêtes, équipements en ligne, signal Wi-Fi, équipements RS485 et connexion" width="820"></p>
 
 - **Serveur Modbus TCP** sur le port 502 : 4 connexions simultanées sur l'ESP8266, 8 sur l'ESP32-S3 (même depuis
