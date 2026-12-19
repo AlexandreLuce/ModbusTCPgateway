@@ -602,17 +602,17 @@ void gatewayBegin() {
     if (e == UART_BUFFER_FULL_ERROR || e == UART_FIFO_OVF_ERROR) uartOverflow = true;
   });
 #else
-  S.begin(config.baud, serialConfig(config.serialFormat), 12, 14, false, 256, 0); // RX = D6 (GPIO12), TX = D5 (GPIO14)
+  S.begin(config.baud, serialConfig(config.serialFormat), RS485_RX_PIN, RS485_TX_PIN, false, 256, 0); // RX = D6, TX = D5
 #endif
-#ifdef RS485_DE_PIN
-  rtu.begin(&S, RS485_DE_PIN);   // Module RS485 à commande de direction (DE/RE) : broche pilotée par la bibliothèque
-#else
-  rtu.begin(&S);                 // Module RS485 à direction automatique
-#endif
+  // Module à commande de direction : la bibliothèque met DE/RE au niveau haut pendant l'émission de chaque trame
+  // et le ramène au niveau bas une fois le dernier bit parti. Sans broche : module à direction automatique.
+  if (config.rs485De) rtu.begin(&S, config.rs485De);
+  else rtu.begin(&S);
   rtu.master();
   rtu.onRaw(cbRtuRaw);
   server.begin();
-  Serial.printf_P(PSTR("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n"), (unsigned)config.baud, serialFormatName(config.serialFormat), TCP_PORT);
+  Serial.printf_P(PSTR("Modbus RTU : %u bauds %s, DE/RE : %s ; Modbus TCP : port %u\r\n"), (unsigned)config.baud,
+                  serialFormatName(config.serialFormat), config.rs485De ? String(config.rs485De).c_str() : "aucune", TCP_PORT);
 }
 
 // Une fois par minute :

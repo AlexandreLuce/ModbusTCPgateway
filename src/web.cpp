@@ -355,6 +355,21 @@ static void jsonEscapeTo(String& out, const String& s) {
 
 static String ipStr(uint32_t ip) { return IPAddress(ip).toString(); }
 
+// Nom d'une broche tel qu'il est écrit sur la carte : « D1 (GPIO5) » ou « GPIO18 (broche 10) »
+static String pinName(uint8_t gpio) {
+  String n;
+  for (const auto& p : DE_PINS)
+    if (p.gpio == gpio) {
+#if defined(ESP32)
+      n = String(F("GPIO")) + gpio + F(" (broche ") + p.mark + ')';
+#else
+      n = String('D') + p.mark + F(" (GPIO") + gpio + ')';
+#endif
+      return n;
+    }
+  return String(F("GPIO")) + gpio;
+}
+
 static String uptimeStr() {
   uint32_t s = uptimeSec();
   char buf[32];
@@ -622,7 +637,8 @@ static void handleRoot() {
   if (netConnected()) tableRow(h, F("Adresse IP"), netLocalIP().toString() + (config.dhcp ? F(" (DHCP)") : F(" (fixe)")));
   if (netApActive()) tableRow(h, F("AP de secours"), String(netApName()) + " &ndash; " + netApIP().toString());
   tableRow(h, F("Nom d'hôte"), gatewayHostname());
-  tableRow(h, F("Liaison RTU"), String(config.baud) + " bauds, " + serialFormatName(config.serialFormat));
+  tableRow(h, F("Liaison RTU"), String(config.baud) + " bauds, " + serialFormatName(config.serialFormat) +
+                                (config.rs485De ? String(F(", DE/RE sur ")) + pinName(config.rs485De) : String()));
   tableRow(h, F("Clients Modbus TCP"), String(tcpClientCount()) + F(" / ") + TCP_MAX_CLIENTS, "cn");
   tableRow(h, F("Firmware"), F("v" FW_VERSION));
   h += F("</table></section></div></div>");
@@ -750,7 +766,34 @@ static void handleRoot() {
     h += serialFormatName(f);
     h += F("</option>");
   }
-  h += F("</select><div class=\"hint\">RX = D6 (GPIO12), TX = D5 (GPIO14). Port Modbus TCP&nbsp;: 502.</div></section>");
+  h += F("</select><label>Commande de direction (DE/RE)</label><select name=\"de\"><option value=\"0\">Aucune "
+         "(module à direction automatique)</option>");
+  bool listed = !config.rs485De;
+  for (const auto& p : DE_PINS) {
+    if (p.gpio == RS485_RX_PIN || p.gpio == RS485_TX_PIN) continue;
+    h += F("<option value=\"");
+    h += p.gpio;
+    h += '"';
+    if (p.gpio == config.rs485De) { h += F(" selected"); listed = true; }
+    h += '>';
+    h += pinName(p.gpio);
+    h += F("</option>");
+  }
+  if (!listed) {   // Broche de l'option de compilation RS485_DE_PIN, hors de la liste
+    h += F("<option selected value=\"");
+    h += config.rs485De;
+    h += F("\">");
+    h += pinName(config.rs485De);
+    h += F("</option>");
+  }
+#if defined(ESP32)
+  h += F("</select><div class=\"hint\">RX = GPIO" BOARD_STR(RS485_RX_PIN) ", TX = GPIO" BOARD_STR(RS485_TX_PIN) ". "
+         "Broches proposées pour DE/RE&nbsp;: libres sur le connecteur, sauf avec la caméra.");
+#else
+  h += F("</select><div class=\"hint\">RX = D6 (GPIO12), TX = D5 (GPIO14).");
+#endif
+  h += F(" Module à broches DE et RE (MAX485, MAX3485&hellip;)&nbsp;: reliez-les ensemble à la broche choisie, qui "
+         "passe au niveau haut pendant l'émission. Port Modbus TCP&nbsp;: 502.</div></section>");
 
   h += F("<section class=\"card\"><h2>Passerelle</h2><label>Nom</label><input name=\"name\" maxlength=\"32\" "
          "placeholder=\"Passerelle Modbus\" value=\"");
@@ -1002,6 +1045,12 @@ static void handleSave() {
   if (fmt < 0 || fmt >= FMT_COUNT) return sendMessagePage(F("Format série invalide."), false);
   c.baud = baud;
   c.serialFormat = (uint8_t)fmt;
+  if (server.hasArg("de")) {   // Absent (ancien formulaire, outil) : inchangé
+    const long de = server.arg("de").toInt();
+    if (de < 0 || de > 255 || (de && !boardDePinValid((uint8_t)de)))
+      return sendMessagePage(F("Broche DE/RE invalide."), false);
+    c.rs485De = (uint8_t)de;
+  }
 
   // Nom de la passerelle
   if (server.hasArg("name")) {

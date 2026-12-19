@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.10.0"
+#define FW_VERSION "0.10.1"
 
 // ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 

@@ -59,6 +59,12 @@ class Gateway:
             "firmware": r'Firmware</td><td[^>]*>([^<]+)'}.items()}
         info["form"] = {k: g(r'name="%s"[^>]*?value="([^"]*)"' % k) for k in ("ssid", "ip", "gw", "mask", "dns")}
         info["dhcp"] = "1" if re.search(r'name="dhcp" value="1" checked', h) else "0"
+        # Broche DE/RE (depuis 0.10.1) : valeur choisie et broches proposées, None avant
+        sel = re.search(r'<select name="de">(.*?)</select>', h)
+        opts = re.findall(r'<option( selected)? value="(\d+)"( selected)?', sel[1]) if sel else []
+        info["de_options"] = [int(a[1]) for a in opts] if sel else None
+        info["de"] = next((int(a[1]) for a in opts if a[0] or a[2]), 0) if sel else None
+        info["rx_pin"] = int(g(r'RX = (?:D\d \()?GPIO(\d+)') or 0) or None
         # Libellés de la page (entre parenthèses : libellé des versions avant 0.9.0)
         labels = {"Timeouts RTU": r"(?:Timeouts RTU|Échecs \(pas de réponse\))"}
         for k in ["Requêtes transmises", "Réponses", "Timeouts RTU", "Refus (occupé)", "Erreurs", "Diffusions", "Mémoire libre"]:

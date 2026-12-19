@@ -30,7 +30,7 @@ Les deux cartes ont la même page web et les mêmes fonctions.
   LG Therma V, ignorent une requête qui suit leur réponse de trop près. Une lecture dont la réponse arrive abîmée
   (octets perdus à la réception série) est relue une fois aussitôt. Les exceptions standard sont renvoyées au client :
   `0x0B` si l'esclave ne répond pas, `0x06` si la passerelle est occupée, `0x0A` pour une adresse invalide,
-  `0x05` après une diffusion.
+  `0x05` après une diffusion. Module RS485 à direction automatique, ou à broche DE/RE choisie dans les réglages.
 - **Ethernet et Wi-Fi** (ESP32-S3-ETH) : câble branché, la passerelle utilise l'Ethernet et coupe le Wi-Fi.
   Sans câble, elle passe au Wi-Fi configuré, puis ouvre son AP de secours si aucun des deux n'est disponible.
 - **Page web**, en quatre onglets :
@@ -75,8 +75,11 @@ administrateur.
 
 ## Matériel
 
-Il faut un module RS485 à contrôle automatique du sens : le firmware ne pilote pas de broche DE/RE
-(sauf avec l'option de compilation `RS485_DE_PIN`). Sur le bus, reliez A+ et B− en paire torsadée, avec une
+Le module RS485 peut être à contrôle automatique du sens, ou à broches DE et RE (MAX485, MAX3485…). Dans ce
+cas, reliez DE et RE ensemble à une broche libre de la carte, et choisissez-la dans **Réglages → Modbus RTU →
+Commande de direction (DE/RE)** : elle passe au niveau haut pendant l'émission. Broches proposées : D1, D2, D7 ou D0
+sur le D1 mini Pro ; GPIO18 (broche 10 du connecteur, à côté de GPIO16) et d'autres sur l'ESP32-S3-ETH. L'option de
+compilation `RS485_DE_PIN` en donne la valeur par défaut. Sur le bus, reliez A+ et B− en paire torsadée, avec une
 résistance de 120 Ω entre A et B à chaque extrémité (souvent un cavalier sur le module). Le nom des broches varie :
 sur certains modules, l'entrée DI est marquée TXD et se relie au TX de la carte.
 

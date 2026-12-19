@@ -19,6 +19,9 @@ struct GatewayConfig {
   uint32_t baud;              // Vitesse Modbus RTU
   uint8_t  serialFormat;      // SerialFormat
   char     name[33];          // Nom de la passerelle (vide = « Passerelle Modbus »)
+  // Ajouté en 0.10.1 dans un octet de bourrage de la version 2 : la taille et le CRC ne changent pas, et un firmware
+  // 0.10.0 relit la configuration sans perte (il ignore cet octet). Un octet de bourrage reste libre avant crc.
+  uint8_t  rs485De;           // GPIO de la broche DE/RE du module RS485 (0 = aucune : direction automatique)
   uint32_t crc;               // Doit rester le dernier champ
 };
 

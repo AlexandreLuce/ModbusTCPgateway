@@ -1,5 +1,7 @@
 #include "config.h"
+#include "board.h"
 #include <EEPROM.h>
+#include <stddef.h>
 #include <IPAddress.h>
 
 // Identifiants par défaut : include/secrets.h (non versionné), sinon le modèle sans identifiants
@@ -16,6 +18,9 @@ const size_t   BAUD_RATES_COUNT = sizeof(BAUD_RATES) / sizeof(BAUD_RATES[0]);
 
 static const size_t EEPROM_SIZE = 512;
 static_assert(sizeof(GatewayConfig) <= EEPROM_SIZE, "GatewayConfig trop grande pour l'EEPROM");
+// Disposition de la version 2 (firmware 0.10.0) : rs485De occupe son octet de bourrage, crc ne bouge pas
+static_assert(offsetof(GatewayConfig, name) == 161 && offsetof(GatewayConfig, rs485De) == 194 &&
+              offsetof(GatewayConfig, crc) == 196, "Disposition de GatewayConfig incompatible avec la version 2");
 
 /// VALEURS PAR DÉFAUT (utilisées au premier démarrage et après réinitialisation) ///
 void configDefaults(GatewayConfig& c) {
@@ -32,6 +37,9 @@ void configDefaults(GatewayConfig& c) {
   c.dns     = (uint32_t)IPAddress(192, 168, 1, 1);
   c.baud    = 9600;
   c.serialFormat = FMT_8E1;
+#ifdef RS485_DE_PIN
+  c.rs485De = RS485_DE_PIN;   // Option de compilation : seulement la valeur par défaut, modifiable dans la page web
+#endif
 }
 /// FIN DES VALEURS PAR DÉFAUT ///
 
@@ -103,6 +111,7 @@ bool configLoad() {
   }
   if (!isValidBaud(config.baud)) config.baud = 9600;
   if (config.serialFormat >= FMT_COUNT) config.serialFormat = FMT_8E1;
+  if (config.rs485De && !boardDePinValid(config.rs485De)) config.rs485De = 0;   // Octet inconnu : direction automatique
   return true;
 }
 
