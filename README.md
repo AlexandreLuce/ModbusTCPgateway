@@ -5,17 +5,21 @@ Firmware pour Wemos D1 mini Pro (ESP8266) : il reçoit les requêtes Modbus TCP 
 
 - **Serveur Modbus TCP** sur le port 502 : 4 connexions simultanées (même depuis une seule IP).
   Les requêtes attendent dans une file de 8, et chaque réponse repart sur la connexion d'origine.
-- **Bus RS485** : une requête à la fois. Les exceptions standard sont renvoyées au client :
+  Quand les 4 emplacements sont pris, une connexion inactive depuis plus de 30 s cède sa place ;
+  un client actif n'est jamais coupé.
+- **Bus RS485** : une requête à la fois, 3 équipements ou plus. Une lecture dont la réponse arrive abîmée
+  (octets perdus à la réception série) est relue une fois aussitôt. Les exceptions standard sont renvoyées au client :
   `0x0B` si l'esclave ne répond pas, `0x06` si la passerelle est occupée, `0x0A` pour une adresse invalide,
   `0x05` après une diffusion.
-- **Page web** (onglets *Tableau de bord*, *Registres*, *Configuration*, *Maintenance*) :
-  - état et compteurs en direct ;
-  - équipements présents sur le bus, avec une recherche par plage d'adresses ;
-  - valeurs des registres lus par les clients, affichées aussi en Float32, et lecture à la demande ;
-  - configuration Wi-Fi, IP et liaison série ;
-  - mise à jour du firmware par le Wi-Fi (OTA).
+- **Page web**, en quatre onglets :
+  - *Accueil* : indicateurs en direct, équipements du bus, connexion ;
+  - *Registres* : valeurs lues par les clients (affichage par équipement, paires en Float32 ou entiers 32 bits)
+    et lecture à la demande ;
+  - *Diagnostic* : compteurs, mémoire, détail des échecs par équipement, recherche d'équipements ;
+  - *Réglages* : Wi-Fi, IP, liaison série, mot de passe, mise à jour du firmware par le Wi-Fi (OTA), redémarrage.
 - **Conçue pour fonctionner sans surveillance**. La passerelle n'utilise que des durées calculées par différence,
-  si bien qu'elle continue de fonctionner quand `millis()` repasse à 0 au bout de 49,7 jours. Elle comporte aussi :
+  si bien qu'elle continue de fonctionner quand `millis()` repasse à 0 au bout de 49,7 jours, et ses compteurs
+  sont sur 64 bits. Elle comporte aussi :
   - un AP de secours, qui s'ouvre après 2 minutes sans Wi-Fi ;
   - un mode sans échec, qui garde l'OTA disponible après 3 plantages consécutifs ;
   - un redémarrage automatique si la mémoire reste fragmentée pendant 5 minutes ;
@@ -39,7 +43,7 @@ La flash fait 4 Mo : `platformio.ini` utilise `eagle.flash.4m2m.ld`, qui est né
    administrateur par défaut. Ce fichier n'est pas versionné.
 3. Lancer `pio run`. Ensuite :
    - premier flash par USB : `pio run -t upload` ;
-   - mises à jour suivantes : par la page web, onglet *Maintenance*.
+   - mises à jour suivantes : par la page web, onglet *Réglages*.
 
 Sans `secrets.h`, le firmware compile sans réseau configuré : l'AP de secours s'ouvre au démarrage.
 
@@ -59,7 +63,8 @@ Le dossier [tools/](tools/) contient les scripts de test (Python 3, bibliothèqu
 - page web et Modbus TCP ;
 - OTA, y compris les cas refusés ;
 - conservation de la configuration après une mise à jour ;
-- franchissement du retour à 0 de l'horloge.
+- franchissement du retour à 0 de l'horloge ;
+- essai de robustesse : charge, abus, endurance (`stress_test.py`).
 
 Voir [tools/README.md](tools/README.md).
 

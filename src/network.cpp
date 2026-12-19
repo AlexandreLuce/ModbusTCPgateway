@@ -37,7 +37,7 @@ static void startSta() {
   if (config.dhcp) {
     WiFi.config(INADDR_ANY, INADDR_ANY, INADDR_ANY);
   } else if (!WiFi.config(IPAddress(config.ip), IPAddress(config.gateway), IPAddress(config.subnet), IPAddress(config.dns))) {
-    Serial.println("STATIC Failed to configure");
+    Serial.println(F("STATIC Failed to configure"));
   }
   WiFi.begin(config.ssid, config.password);
 }
@@ -48,11 +48,11 @@ static void startAp() {
   WiFi.softAPConfig(AP_IP, AP_IP, AP_MASK);
   // Le mot de passe admin fait au moins 8 caractères (vérifié au chargement et à l'enregistrement)
   if (!WiFi.softAP(netApName(), config.adminPassword)) {
-    Serial.println("Échec du démarrage de l'AP de secours");
+    Serial.println(F("Échec du démarrage de l'AP de secours"));
   }
   webStartCaptive(AP_IP);
   apActive = true;
-  Serial.printf("AP de secours actif : %s  ->  http://%s/\r\n", netApName(), AP_IP.toString().c_str());
+  Serial.printf_P(PSTR("AP de secours actif : %s  ->  http://%s/\r\n"), netApName(), AP_IP.toString().c_str());
 }
 
 static void stopAp() {
@@ -60,7 +60,7 @@ static void stopAp() {
   webStopCaptive();
   WiFi.softAPdisconnect(true);
   apActive = false;
-  Serial.println("AP de secours arrêté");
+  Serial.println(F("AP de secours arrêté"));
 }
 
 static void setState(NetState s) {
@@ -76,12 +76,12 @@ void netBegin() {
   WiFi.mode(WIFI_STA);
 
   if (!config.ssid[0]) {
-    Serial.println("Aucun SSID configuré");
+    Serial.println(F("Aucun SSID configuré"));
     startAp();
     setState(NET_AP);
     lastRetry = millis();
   } else {
-    Serial.printf("Connexion à %s...\r\n", config.ssid);
+    Serial.printf_P(PSTR("Connexion à %s...\r\n"), config.ssid);
     startSta();
     setState(NET_CONNECTING);
   }
@@ -94,10 +94,10 @@ void netLoop() {
     case NET_CONNECTING:
       if (connected) {
         setState(NET_CONNECTED);
-        Serial.print("Wi-Fi connecté, IP : ");
+        Serial.print(F("Wi-Fi connecté, IP : "));
         Serial.println(WiFi.localIP());
       } else if (millis() - stateSince > AP_DELAY_MS) {
-        Serial.println("Pas de Wi-Fi depuis 2 min : AP de secours");
+        Serial.println(F("Pas de Wi-Fi depuis 2 min : AP de secours"));
         WiFi.disconnect();      // Arrête les tentatives pour que l'AP reste stable (même canal)
         startAp();
         setState(NET_AP);
@@ -108,7 +108,7 @@ void netLoop() {
 
     case NET_CONNECTED:
       if (!connected) {
-        Serial.println("Wi-Fi perdu, reconnexion...");
+        Serial.println(F("Wi-Fi perdu, reconnexion..."));
         setState(NET_CONNECTING); // Le SDK se reconnecte automatiquement
       } else if (apActive && WiFi.softAPgetStationNum() == 0) {
         stopAp();               // Plus personne sur l'AP de secours : on le coupe
@@ -119,7 +119,7 @@ void netLoop() {
       if (connected) {
         setState(NET_CONNECTED);
         retrying = false;
-        Serial.print("Wi-Fi connecté, IP : ");
+        Serial.print(F("Wi-Fi connecté, IP : "));
         Serial.println(WiFi.localIP());
       } else if (retrying) {
         if (millis() - lastRetry > RETRY_DURATION_MS) {
@@ -128,7 +128,7 @@ void netLoop() {
           lastRetry = millis();
         }
       } else if (config.ssid[0] && WiFi.softAPgetStationNum() == 0 && millis() - lastRetry > RETRY_INTERVAL_MS) {
-        Serial.printf("Nouvel essai de connexion à %s...\r\n", config.ssid);
+        Serial.printf_P(PSTR("Nouvel essai de connexion à %s...\r\n"), config.ssid);
         startSta();
         retrying = true;
         lastRetry = millis();

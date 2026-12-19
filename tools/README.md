@@ -13,6 +13,7 @@ Le mot de passe admin se passe avec `--password` ou la variable `MBGW_PASSWORD`
 | `test_gateway.py IP --broadcast` | En plus : diffusion (unit 0) → accusé 0x05 | **Écrit 0x1234 dans le registre 1 de tous les esclaves** : seulement sans équipement (ignoré automatiquement si un équipement a répondu sur le bus) |
 | `test_ota.py IP --negative-only` | OTA refusée : fichier invalide, sans jeton, sans mot de passe | Aucun |
 | `test_ota.py IP --rebuild --gzip` | Cas refusés + vraie mise à jour OTA, vérifie que le nouveau firmware tourne | Recompile, met à jour, redémarre |
+| `stress_test.py IP --unit N --start R --count C` | Essai de robustesse (~12 min) : charge Modbus (3 clients + requêtes enchaînées), charge web, trop de connexions, trames invalides, client qui ne lit pas ses réponses, puis récupération. Suit la mémoire, la boucle la plus lente, les débordements série, l'absence de redémarrage | Lectures seulement (fonction 03 sur les registres R à R+C-1, qui doivent exister) ; les autres clients reçoivent des « occupé » pendant l'essai |
 | `watch.py IP --minutes 60 --unit N` | Relevé régulier : mémoire, requêtes servies, équipement N, âge de ses registres | Aucun (lecture de /data) |
 | `test_config_ota.py IP` | Enregistre une config RTU de test, OTA, vérifie qu'elle est conservée, restaure l'origine | 3 redémarrages, vitesse RTU modifiée pendant le test |
 

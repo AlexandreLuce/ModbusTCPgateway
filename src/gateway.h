@@ -5,18 +5,21 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.8.3"
+#define FW_VERSION "0.9.0"
 
-// ---------- Dimensionnement (prévu pour 2 équipements sur le bus) ----------
+// ---------- Dimensionnement (prévu pour 3 équipements ou plus sur le bus) ----------
 
 #define TCP_PORT          502
 #define TCP_MAX_CLIENTS   4     // L'ESP8266 gère 5 connexions TCP en tout : 1 reste pour la page web
+#define TCP_IDLE_REPLACE_MS 30000 // Toutes les connexions prises : une nouvelle ne remplace qu'une connexion muette
+                                  // depuis 30 s (client disparu), sinon elle est refusée (les clients actifs restent)
 #define QUEUE_SIZE        8     // Requêtes TCP en attente du bus RS485
 #define QUEUE_MAX_WAIT_MS 3000  // Au-delà, le client a abandonné : réponse "occupé" sans interroger le bus
 #define BROADCAST_GAP_MS  100   // Silence après une diffusion (temps de traitement des esclaves)
 #define MAX_SLAVES        8     // Équipements suivis (table des équipements, résultats de recherche compris)
-#define REG_SLOTS         768   // Registres mémorisés, partagés entre les équipements : l'un peut en utiliser bien
-                                // plus que l'autre (8 octets chacun, 6 Ko). Au-delà, le plus ancien est remplacé.
+#define REG_SLOTS         1024  // Registres mémorisés, partagés entre les équipements : l'un peut en utiliser bien
+                                // plus que les autres (8 octets chacun, 8 Ko ; ex. 4 équipements de 250 registres).
+                                // Au-delà, le plus anciennement lu est remplacé.
 #define REG_PER_RESPONSE  125   // Registres mémorisés au plus par réponse (maximum Modbus pour une lecture)
 #define WATCH_MAX_REGS    125   // Registres au plus par lecture demandée depuis la page (bits : 128)
 #define WATCH_MAX         6     // Lectures demandées depuis la page (rafraîchies tant que la page est ouverte)
@@ -28,14 +31,22 @@ void gatewayLoop();
 
 // ---------- Compteurs ----------
 
+// Compteurs sur 64 bits : sur 32 bits, ils repasseraient à 0 au bout de 2,7 ans au débit maximal du bus
+// (~50 requêtes/s à 9600 bauds) et fausseraient les pourcentages affichés
 struct GatewayStats {
-  uint32_t requests;   // Requêtes TCP transmises au RTU
-  uint32_t responses;  // Réponses RTU renvoyées au client TCP
-  uint32_t timeouts;   // Pas de réponse de l'esclave RTU
-  uint32_t busy;       // Requêtes refusées : file d'attente pleine ou attente trop longue
-  uint32_t errors;     // Adresse invalide, échec d'envoi
-  uint32_t broadcasts; // Requêtes de diffusion (esclave 0)
+  uint64_t requests;   // Requêtes TCP transmises au RTU
+  uint64_t responses;  // Réponses RTU renvoyées au client TCP
+  uint64_t timeouts;   // Pas de réponse de l'esclave RTU
+  uint64_t busy;       // Requêtes refusées : file d'attente pleine ou attente trop longue
+  uint64_t errors;     // Adresse invalide, échec d'envoi
+  uint64_t broadcasts; // Requêtes de diffusion (esclave 0)
   uint16_t queueMax;   // Plus longue file d'attente observée
+  uint32_t loopMaxUs;  // Plus long intervalle entre deux passages de la boucle (µs) : temps pendant lequel
+                       // le port série logiciel accumule les fronts reçus sans qu'ils soient décodés
+  uint32_t serialOverflows;  // Débordements du port série logiciel (octets perdus)
+  uint64_t retries;    // Lectures répétées automatiquement après une réponse abîmée
+  uint64_t recovered;  // Dont : réussies à la répétition (le client a reçu la bonne réponse)
+  uint32_t connRefused;      // Connexions TCP refusées (4 connexions actives déjà ouvertes)
 };
 
 extern GatewayStats stats;
@@ -54,11 +65,13 @@ struct SlaveStats {
   uint8_t  lastResult;     // SlaveResult de la dernière requête
   uint8_t  lastException;  // Code de la dernière réponse en exception
   uint16_t lastRttMs;      // Temps de réponse de la dernière réponse (ms)
-  uint32_t requests;       // Requêtes envoyées
-  uint32_t responses;      // Réponses reçues (exceptions comprises)
-  uint32_t exceptions;     // Réponses en exception (l'équipement répond mais refuse la requête)
-  uint32_t timeouts;       // Pas de réponse valide avant le délai (abîmées comprises)
-  uint32_t garbled;        // Dont : des octets reçus, mais aucune trame valide (réponse abîmée)
+  uint64_t requests;       // Requêtes envoyées
+  uint64_t responses;      // Réponses reçues (exceptions comprises)
+  uint64_t exceptions;     // Réponses en exception (l'équipement répond mais refuse la requête)
+  uint64_t timeouts;       // Échecs : pas de réponse valide, même après répétition (le client reçoit 0x0B)
+  uint64_t garbled;        // Dont : la dernière réponse reçue était abîmée (octets reçus, aucune trame valide)
+  uint64_t retries;        // Lectures répétées après une réponse abîmée
+  uint64_t recovered;      // Dont : réussies à la répétition
   uint16_t maxGapOkUs;     // Plus long silence entre deux octets dans une réponse valide (µs, diagnostic)
   uint32_t lastSeen;       // uptimeSec() de la dernière réponse
   uint32_t lastUsed;       // uptimeSec() de la dernière activité (le plus ancien est remplacé si la table est pleine)
@@ -97,7 +110,7 @@ extern BusScan busScan;
 
 void busScanStart(uint8_t first, uint8_t last);
 void busScanStop();
-void busStatsClear();       // Vide la table des équipements et les registres mémorisés
+void busStatsClear();       // Vide la table des équipements, les registres mémorisés et le diagnostic
 
 // ---------- Registres ----------
 

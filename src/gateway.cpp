@@ -82,11 +82,16 @@ static void tcpAccept() {
     int8_t slot = -1;
     for (uint8_t i = 0; i < TCP_MAX_CLIENTS && slot < 0; i++)
       if (!conns[i].client.connected()) slot = i;
-    if (slot < 0) {   // Toutes les connexions sont prises : on remplace la plus longtemps inactive
+    if (slot < 0) {   // Toutes les connexions sont prises : la plus longtemps inactive, si elle est muette
       const uint32_t now = nowMs();
       slot = 0;
       for (uint8_t i = 1; i < TCP_MAX_CLIENTS; i++)
         if (now - conns[i].lastActivity > now - conns[slot].lastActivity) slot = i;
+      if (now - conns[slot].lastActivity < TCP_IDLE_REPLACE_MS) {
+        nc.stop();      // Tous les clients sont actifs : on refuse le nouveau plutôt que d'en déloger un
+        stats.connRefused++;
+        continue;
+      }
     }
     TcpConn& c = conns[slot];
     c.client.stop();
@@ -252,6 +257,8 @@ static Watch* watchFind(uint8_t slave, uint8_t fn, uint16_t start, uint16_t coun
 void busStatsClear() {
   memset(slaves, 0, sizeof(slaves));
   garbledHead = garbledCount = 0;
+  stats.loopMaxUs = 0;
+  stats.serialOverflows = 0;
   memset(regs, 0, sizeof(regs));
   regCount = 0;
 }
@@ -293,7 +300,12 @@ static struct {
   uint16_t start, count;
   uint32_t sentAt;
   bool     gotBytes;   // Des octets sont arrivés sur le bus pendant l'attente de la réponse
+  bool     retried;    // Cette requête est déjà une répétition
 } pend;
+
+// Lecture à répéter dès que le bus est libre (réponse abîmée) : la bibliothèque ne permet pas de
+// renvoyer depuis son rappel de fin de transaction, la répétition passe donc par la boucle
+static bool retryNow = false;
 
 // Réception pendant l'attente d'une réponse (diagnostic). Le silence entre deux octets n'est compté que si
 // la boucle a tourné sans interruption longue pendant ce temps (sinon c'est la boucle qui a été lente).
@@ -329,7 +341,7 @@ static uint32_t busQuietSince = 0;
 
 static bool cbRtuTrans(Modbus::ResultCode event, uint16_t transactionId, void* data);
 
-static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
+static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin, bool retry = false) {
   pend.unit   = unit;
   pend.fn     = pdu[0];
   pend.start  = len >= 3 ? pdu[1] << 8 | pdu[2] : 0;
@@ -337,6 +349,7 @@ static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
   pend.origin = origin;
   pend.sentAt = nowMs();
   pend.gotBytes = false;
+  pend.retried = retry;
   pend.active = true;
   rx = {};
   rx.lastAvail = S.available();   // Octets parasites déjà présents : pas comptés
@@ -346,26 +359,35 @@ static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
   }
   // La recherche ne crée pas d'entrée : un équipement trouvé est ajouté quand il répond
   if (SlaveStats* s = slaveStats(unit, origin != FROM_SCAN)) {
-    s->requests++;
+    if (retry) s->retries++;
+    else s->requests++;
     s->lastUsed = uptimeSec();
   }
+  if (retry) stats.retries++;
   return true;
 }
 
 // Fin de transaction RTU (appelé par la bibliothèque) : si la requête est encore en cours, pas de réponse
 static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
   if (!pend.active) return true;
+  if (pend.gotBytes) {   // Journal de diagnostic : toutes les réponses abîmées, répétées ou non
+    garbledLog[garbledHead] = {uptimeSec(), pend.unit, pend.fn, pend.start, pend.count,
+                               expectedLength(pend.fn, pend.count), rx.bytes, rx.chunks, rx.maxGapUs};
+    garbledHead = (garbledHead + 1) % GARBLED_LOG;
+    if (garbledCount < GARBLED_LOG) garbledCount++;
+    // Lecture (fonctions 1 à 4, sans effet sur l'équipement) : l'équipement a répondu mais la trame est
+    // arrivée abîmée -> une répétition, transparente pour le client. Jamais pour une écriture.
+    if (!pend.retried && pend.fn >= 1 && pend.fn <= 4 && pend.origin != FROM_SCAN) {
+      retryNow = true;
+      pend.active = false;
+      return true;
+    }
+  }
   const uint8_t result = pend.gotBytes ? SR_GARBLED : SR_TIMEOUT;
   if (SlaveStats* s = slaveStats(pend.unit, false)) {
     s->timeouts++;
     if (pend.gotBytes) s->garbled++;
     s->lastResult = result;
-  }
-  if (pend.gotBytes) {
-    garbledLog[garbledHead] = {uptimeSec(), pend.unit, pend.fn, pend.start, pend.count,
-                               expectedLength(pend.fn, pend.count), rx.bytes, rx.chunks, rx.maxGapUs};
-    garbledHead = (garbledHead + 1) % GARBLED_LOG;
-    if (garbledCount < GARBLED_LOG) garbledCount++;
   }
   if (pend.origin == FROM_WATCH)
     if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) w->lastResult = result;
@@ -374,7 +396,7 @@ static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
     if (event == Modbus::EX_TIMEOUT) stats.timeouts++;
     else stats.errors++;
     tcpException(pend.slot, pend.gen, pend.tid, pend.unit, pend.fn, EXC_NO_RESPONSE);
-    Serial.printf("RTU : %s de l'esclave %u (%02X)\r\n", pend.gotBytes ? "réponse abîmée" : "pas de réponse", pend.unit, event);
+    Serial.printf_P(PSTR("RTU : %s de l'esclave %u (%02X)\r\n"), pend.gotBytes ? "réponse abîmée" : "pas de réponse", pend.unit, event);
   }
   pend.active = false;
   return true;
@@ -391,6 +413,7 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
   SlaveStats* s = slaveStats(pend.unit, true);
   if (!s->requests) s->requests = 1;   // Nouvel équipement trouvé par la recherche
   s->responses++;
+  if (pend.retried) { s->recovered++; stats.recovered++; }
   s->lastSeen = s->lastUsed = uptimeSec();
   s->lastRttMs = (uint16_t)min<uint32_t>(nowMs() - pend.sentAt, 65535);
   if (rx.maxGapUs > s->maxGapOkUs) s->maxGapOkUs = (uint16_t)min<uint32_t>(rx.maxGapUs, 65535);
@@ -414,7 +437,7 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
     stats.responses++;
   } else if (pend.origin == FROM_SCAN) {
     busScan.found++;
-    Serial.printf("Équipement trouvé à l'adresse %u\r\n", pend.unit);
+    Serial.printf_P(PSTR("Équipement trouvé à l'adresse %u\r\n"), pend.unit);
   }
   pend.active = false;
   return Modbus::EX_SUCCESS;   // Traitement terminé : la bibliothèque n'a rien d'autre à faire de la trame
@@ -466,7 +489,7 @@ void busScanStart(uint8_t first, uint8_t last) {
   busScan.next   = busScan.first;
   busScan.found  = 0;
   busScan.active = true;
-  Serial.printf("Recherche des équipements RS485 : adresses %u à %u\r\n", busScan.first, busScan.last);
+  Serial.printf_P(PSTR("Recherche des équipements RS485 : adresses %u à %u\r\n"), busScan.first, busScan.last);
 }
 
 void busScanStop() {
@@ -477,7 +500,7 @@ static void scanTask() {
   if (!busScan.active) return;
   if (busScan.next > busScan.last) {
     busScan.active = false;
-    Serial.printf("Recherche terminée : %u équipement(s)\r\n", busScan.found);
+    Serial.printf_P(PSTR("Recherche terminée : %u équipement(s)\r\n"), busScan.found);
     return;
   }
   uint8_t req[] = {0x03, 0x00, 0x00, 0x00, 0x01};  // Lecture du registre 0 (même une exception prouve la présence)
@@ -502,7 +525,7 @@ void gatewayBegin() {
   rtu.master();
   rtu.onRaw(cbRtuRaw);
   server.begin();
-  Serial.printf("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n", config.baud, serialFormatName(config.serialFormat), TCP_PORT);
+  Serial.printf_P(PSTR("Modbus RTU : %u bauds %s ; Modbus TCP : port %u\r\n"), config.baud, serialFormatName(config.serialFormat), TCP_PORT);
 }
 
 // Une fois par minute : âge des registres plafonné, pour que l'horodatage sur 16 bits (qui repasse
@@ -520,6 +543,8 @@ static void regAgeCap() {
 void gatewayLoop() {
   // Avant rtu.task() : les octets reçus restent dans le tampon série jusqu'à la fin de la trame
   const uint32_t us = micros();
+  if (prevLoopUs && us - prevLoopUs > stats.loopMaxUs) stats.loopMaxUs = us - prevLoopUs;
+  if (S.overflow()) stats.serialOverflows++;
   const bool watching = pend.active;
   if (watching) {
     if (us - prevLoopUs > rx.maxLoopUs) rx.maxLoopUs = us - prevLoopUs;
@@ -546,6 +571,15 @@ void gatewayLoop() {
   if (busQuiet && nowMs() - busQuietSince < BROADCAST_GAP_MS) return;
   busQuiet = false;
   if (pend.active) return;
+  if (retryNow) {
+    retryNow = false;
+    uint8_t req[] = {pend.fn, (uint8_t)(pend.start >> 8), (uint8_t)pend.start, (uint8_t)(pend.count >> 8), (uint8_t)pend.count};
+    if (rtuSend(pend.unit, req, sizeof(req), pend.origin, true)) return;
+    if (pend.origin == FROM_TCP) {   // Envoi impossible : le client reçoit l'exception prévue
+      tcpException(pend.slot, pend.gen, pend.tid, pend.unit, pend.fn, EXC_NO_RESPONSE);
+      stats.timeouts++;
+    }
+  }
   if (qCount) dispatchQueued();
   else if (!watchTask()) scanTask();
 }

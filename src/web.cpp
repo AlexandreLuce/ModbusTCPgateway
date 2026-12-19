@@ -46,7 +46,7 @@ h1{font-size:1.15em;margin:0;font-weight:650}.sub{color:var(--muted);font-size:.
 main{max-width:1200px;margin:0 auto;padding:10px 18px 36px}
 .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:16px}
 .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:18px 20px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
-.wide{grid-column:1/-1}
+.wide{grid-column:1/-1}.g2c{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}@media(min-width:760px){.g2c{grid-template-columns:1fr 1fr}}@media(min-width:1060px){.g2{grid-column:span 2}}.scroll{overflow-x:auto}
 h2{font-size:.74em;text-transform:uppercase;letter-spacing:.13em;color:var(--muted);margin:0 0 14px;font-weight:650}
 h3{font-size:.98em;margin:0 0 6px;font-weight:650}
 label{display:block;margin:12px 0 5px;font-size:.84em;color:var(--muted)}
@@ -74,22 +74,35 @@ th{text-align:left;color:var(--muted);font-weight:500;font-size:.78em}
 input[type=file]{padding:8px;margin-bottom:10px}progress{width:100%;height:8px;margin-top:12px;display:none;accent-color:var(--acc)}
 .devs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
 .dev{background:rgba(11,19,36,.7);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
-.run{margin-top:14px;font-size:.8em;color:var(--muted)}.run b{color:var(--text);font-weight:600}
+.run{margin-top:12px}.run summary{font-size:.8em;color:var(--muted);padding:4px 0}.run summary b{color:var(--text);font-weight:600}
 .f{color:var(--acc);font-weight:650}.neg{color:var(--muted);font-size:.85em}
 .x{padding:1px 9px;font-size:.85em;margin-left:8px}
 .wl{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:.88em}
 .empty{color:var(--muted);font-size:.9em;padding:6px 0}
 a{color:var(--acc)}
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 18px;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:14px;width:fit-content;max-width:100%}
+.tabs{display:flex;gap:6px;overflow-x:auto;white-space:nowrap;margin:4px 0 18px;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:14px;width:fit-content;max-width:100%}
 .tabs button{border:0;background:none;color:var(--muted);padding:8px 16px;border-radius:10px;font-weight:600}
 .tabs button:hover{color:var(--text);background:#1a2542}
 .tabs button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#07101f}
 .js .tab{display:none}.js .tab.on{display:block}
+.kpis{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:16px}
+.kpi{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.kpi span{display:block;font-size:.72em;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.kpi b{display:block;font-size:1.45em;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi b.w{color:var(--warn)}.kpi b.g{color:#86efac}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{padding:5px 12px;border-radius:99px;font-size:.84em}
+.chips button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#07101f;border:0;font-weight:650}
+.fm{display:flex;align-items:center;gap:8px;margin:0;font-size:.8em}.fm select{width:auto;padding:6px 10px}
+details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-marker{display:none}
+details>summary:before{content:'▸';display:inline-block;width:1em;color:var(--muted);transition:transform .15s}
+details[open]>summary:before{transform:rotate(90deg)}
 )CSS";
 
 static const char JS[] PROGMEM = R"JS(
 const $=i=>document.getElementById(i),T=document.querySelector('main').dataset.t,TB=document.querySelectorAll('.tabs button');
-let tab='',tm,scanning=0;
+let tab='',tm,scanning=0,sel=+localStorage.mbsel||0,fm=localStorage.mbfm||'f',last,pv;
+const ds={};   // État ouvert/fermé des blocs repliables, conservé entre deux actualisations
 function show(n,init){if(!$('t-'+n))n=TB.length?TB[0].dataset.t:'';tab=n;
 document.querySelectorAll('.tab').forEach(e=>e.classList.toggle('on',e.id=='t-'+n));TB.forEach(b=>b.classList.toggle('on',b.dataset.t==n));
 if(location.hash.slice(1)!=n)history.replaceState(null,'','#'+n);if(!init)refresh()}
@@ -119,39 +132,59 @@ dur=s=>Math.floor(s/86400)+'j '+String(Math.floor(s/3600)%24).padStart(2,'0')+'h
 tok='<input type="hidden" name="t" value="'+T+'">',
 badge=(r,e)=>r==1?'<span class="b bok">Répond</span>':r==2?'<span class="b bex" title="L\'équipement répond mais refuse la requête : '+(EX[e]||'exception')+'">Exception '+hx(e,2)+'</span>':r==3?'<span class="b ber">Muet</span>':r==4?'<span class="b ber" title="Des octets sont arrivés mais aucune trame valide (CRC faux) : parasites, câblage, terminaison">Réponse abîmée</span>':'–',
 dv=new DataView(new ArrayBuffer(4));
+FM={f:'Float32',fr:'Float32 inv.',u:'U32',s:'S32'},
+pair=(h,l)=>fm=='u'?String((h<<16|l)>>>0):fm=='s'?String(h<<16|l):fm=='fr'?flt(l,h):flt(h,l),
+det=(k,def,sum,body)=>'<details data-k="'+k+'"'+((k in ds?ds[k]:def)?' open':'')+'><summary>'+sum+'</summary>'+body+'</details>';
 function flt(h,l){dv.setUint16(0,h);dv.setUint16(2,l);const f=dv.getFloat32(0),a=Math.abs(f);
 if(!isFinite(f)||(!((h>>7)&255)&&f))return'';return a&&(a>=1e7||a<1e-3)?f.toExponential(3):f.toFixed(a>=1000?1:a>=10?2:4)}
 function set(i,v){const e=$(i);if(e)e.textContent=v}
-function render(d){const s=d.st;
-set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('bz',s[3]);set('er',s[4]);set('bc',s[5]);
-set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('up',dur(d.up));set('hp',d.hp+' octets (bloc max '+d.mb+')');set('ri',d.ri+' dBm');
-scanning=d.sc[0];let h='';
-if(scanning)h+='<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>';
-h+=d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réponses</th><th title="Pas de réponse valide avant le délai, dont réponses abîmées (octets reçus, CRC faux)">Sans réponse</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
-'<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+v[3]+'/'+v[4]+'</td><td>'+(v[7]?v[7]+' <span class="neg">('+(v[4]?(100*v[7]/v[4]).toFixed(2):0)+' %, dont '+v[8]+' abîmée'+(v[8]>1?'s':'')+')</span>':'0')+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
-:'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche ci-dessous.</div>';
+function render(d){const s=d.st,now=Date.now();last=d;
+if(pv&&now>pv[0])set('k1',((s[0]-pv[1])*1000/(now-pv[0])).toFixed(1));pv=[now,s[0]];
+const on=d.dev.filter(v=>(v[1]==1||v[1]==2)&&v[6]>=0&&v[6]<60).length;set('k2',on+' / '+d.dev.filter(v=>v[3]).length);
+const pc=x=>(x>=99.995?'100':x.toFixed(x>=99?2:1))+' %';
+const k3=$('k3');if(k3){k3.textContent=s[0]?pc(100*s[1]/s[0]):'–';k3.className=s[0]&&s[1]<.99*s[0]?'w':s[0]?'g':''}
+const k4=$('k4');if(k4){k4.textContent=d.ri+' dBm';k4.className=d.ri<-80?'w':''}
+set('k5',Math.floor(d.up/86400)+' j '+Math.floor(d.up/3600)%24+' h');
+set('cn',s[8]+' / '+s[9]);set('rq',s[0]);set('rs',s[1]);set('to',s[2]);set('rp',s[13]+' ('+s[14]+')');set('bz',s[3]);set('er',s[4]);set('bc',s[5]);
+set('qu',s[6]+' ('+s[7]+') / '+s[10]);set('cr',s[15]);set('hp',d.hp+' octets');set('mb',d.mb+' octets');set('lp',(s[11]/1000).toFixed(1)+' ms');set('ov',s[12]);set('up',dur(d.up));
+scanning=d.sc[0];
+const sc=scanning?'<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de '+d.sc[2]+' à '+d.sc[3]+'), '+d.sc[4]+' trouvé(s). <form class="inline" data-ajax method="post" action="/busstop">'+tok+'<button>Arrêter</button></form></div>':'';
+let h=sc+(d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réussite</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
+'<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+(v[4]?pc(100*v[3]/v[4]):'–')+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
+:'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche de l\'onglet Diagnostic.</div>');
+$('bus').innerHTML=h;
+const dd=$('devd');if(dd){h=sc+(d.dev.length?'<div class="scroll"><table class="num"><tr><th>Adresse</th><th>Requêtes</th><th>Réponses</th><th title="Pas de réponse valide, même après répétition : le client reçoit 0x0B">Échecs</th><th title="Dernière réponse reçue abîmée (octets reçus, CRC faux)">dont abîmées</th><th title="Lectures répétées après une réponse abîmée / réussies à la répétition">Répétées / récupérées</th><th>Temps</th></tr>'+d.dev.map(v=>
+'<tr><td><b>'+v[0]+'</b></td><td>'+v[4]+'</td><td>'+v[3]+'</td><td>'+v[7]+(v[4]&&v[7]?' <span class="neg">('+(100*v[7]/v[4]).toFixed(2)+' %)</span>':'')+'</td><td>'+v[8]+'</td><td>'+v[10]+' / '+v[11]+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td></tr>').join('')+'</table></div>'
+:'<div class="empty">Aucun équipement.</div>');
 if(d.ga&&d.ga.length){const ms=u=>(u/1000).toFixed(1)+' ms';
-h+='<h3 style="margin-top:18px">Dernières réponses abîmées (diagnostic)</h3><div class="hint" style="margin:0 0 6px">'+
+h+='<div style="margin-top:18px"></div>'+det('ga',0,'<b>Dernières réponses abîmées</b> <span class="neg">('+d.ga.length+', diagnostic)</span>','<div class="hint" style="margin:6px 0">'+
 d.dev.filter(v=>v[9]).map(v=>'Équipement '+v[0]+' : plus long silence dans une réponse valide '+ms(v[9])).join(' · ')+
 '</div><table class="num mono"><tr><th>Il y a</th><th>Éq.</th><th>Requête</th><th>Octets reçus / attendus</th><th>Morceaux</th><th>Plus long silence</th></tr>'+
 d.ga.map(g=>'<tr><td>'+ago(g[0])+'</td><td>'+g[1]+'</td><td>'+(FN[g[2]]||'Fonction '+g[2])+' '+g[3]+(g[4]>1?' – '+(g[3]+g[4]-1):'')+'</td><td>'+g[6]+' / '+(g[5]||'?')+'</td><td>'+g[7]+'</td><td>'+(g[8]?ms(g[8]):'–')+'</td></tr>').join('')+'</table>'+
-'<div class="hint">2 morceaux ou plus : l\'équipement a marqué une pause au milieu de sa réponse et la trame a été coupée. 1 morceau de la bonne longueur : octets altérés (parasites, câblage, réception).</div>'}
-$('bus').innerHTML=h;
+'<div class="hint">2 morceaux ou plus : l\'équipement a marqué une pause au milieu de sa réponse et la trame a été coupée. 1 morceau : octets perdus ou altérés (réception série, parasites, câblage).</div>')}
+dd.innerHTML=h}
 if(!d.reg)return;
+if(sel&&d.rd.indexOf(sel)<0&&d.rd.length)sel=0;
+const ch=$('chips');if(ch)ch.innerHTML=d.rd.length>1?'<button type="button" data-sel="0"'+(sel?'':' class="on"')+'>Tous</button>'+
+d.rd.map(k=>'<button type="button" data-sel="'+k+'"'+(sel==k?' class="on"':'')+'>Équipement '+k+'</button>').join(''):'';
 const by={};d.reg.forEach(r=>(by[r[0]]=by[r[0]]||[]).push(r));
 h=Object.keys(by).length?'<div class="devs">'+Object.keys(by).map(k=>'<div class="dev"><h3>Équipement '+k+'</h3>'+by[k].map(r=>{
-const v=r[4],a=r[2],n=v.length;let t='<div class="run"><b>'+FN[r[1]]+' '+a+(n>1?' – '+(a+n-1):'')+'</b> · il y a '+(r[3]>=43200?'plus de 12 h':ago(r[3]))+'</div><table class="num mono">';
-if(r[1]>2){t+='<tr><th>Reg.</th><th>Valeur</th><th>Hexa</th><th>Float32</th></tr>';
-v.forEach((x,i)=>{t+='<tr><td>'+(a+i)+'</td><td>'+x+(x>32767?' <span class="neg">('+(x-65536)+')</span>':'')+'</td><td>'+hx(x,4)+'</td><td class="f">'+(i%2==0&&i+1<n?flt(x,v[i+1]):'')+'</td></tr>'})}
+const v=r[4],a=r[2],n=v.length;let t='<table class="num mono">';
+if(r[1]>2){t+='<tr><th>Reg.</th><th>Valeur</th><th>Hexa</th><th>'+FM[fm]+'</th></tr>';
+v.forEach((x,i)=>{t+='<tr><td>'+(a+i)+'</td><td>'+x+(x>32767?' <span class="neg">('+(x-65536)+')</span>':'')+'</td><td>'+hx(x,4)+'</td><td class="f">'+(i%2==0&&i+1<n?pair(x,v[i+1]):'')+'</td></tr>'})}
 else for(let i=0;i<n;i+=8)t+='<tr><td>'+(a+i)+'</td><td colspan="3">'+v.slice(i,i+8).join(' ')+'</td></tr>';
-return t+'</table>'}).join('')+'</div>').join('')+'</div>'
+return '<div class="run">'+det(k+'-'+r[1]+'-'+a,1,'<b>'+FN[r[1]]+' '+a+(n>1?' – '+(a+n-1):'')+'</b> · '+n+' reg. · il y a '+(r[3]>=43200?'plus de 12 h':ago(r[3])),t+'</table>')+'</div>'}).join('')+'</div>').join('')+'</div>'
 :'<div class="empty">Aucun registre lu pour l\'instant.</div>';
 if(d.w.length)h+='<h3 style="margin-top:18px">Lectures demandées depuis cette page</h3>'+d.w.map(w=>'<div class="wl"><span>Équipement '+w[1]+' · '+FN[w[2]]+' '+w[3]+(w[4]>1?' – '+(w[3]+w[4]-1):'')+' '+badge(w[5],w[6])+
 '</span><form data-ajax method="post" action="/regdel">'+tok+'<input type="hidden" name="i" value="'+w[0]+'"><button class="x" title="Ne plus lire">×</button></form></div>').join('');
 $('regs').innerHTML=h}
-function refresh(){clearTimeout(tm);if(!$('bus'))return;fetch(tab=='reg'?'/data':'/data?r=0').then(r=>{if(!r.ok)throw 0;return r.json()}).then(render).catch(()=>{}).finally(()=>tm=setTimeout(refresh,scanning?1000:2500))}
+function refresh(){clearTimeout(tm);if(!$('bus'))return;fetch(tab=='reg'?'/data'+(sel?'?s='+sel:''):'/data?r=0').then(r=>{if(!r.ok)throw 0;return r.json()}).then(render).catch(()=>{}).finally(()=>tm=setTimeout(refresh,scanning?1000:2500))}
 document.addEventListener('submit',e=>{const f=e.target;if(!('ajax' in f.dataset))return;e.preventDefault();
 fetch(f.action+'?j=1',{method:'POST',body:new URLSearchParams(new FormData(f))}).then(r=>r.ok?refresh():r.text().then(t=>{document.open();document.write(t);document.close()}))});
+document.addEventListener('toggle',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)ds[k]=e.target.open},true);
+document.addEventListener('click',e=>{const c=e.target.closest('[data-sel]');if(!c)return;sel=+c.dataset.sel;localStorage.mbsel=sel;
+const si=document.querySelector('input[name=slave]');if(sel&&si)si.value=sel;refresh()});
+if($('fm')){$('fm').value=fm;$('fm').onchange=e=>{fm=e.target.value;localStorage.mbfm=fm;if(last)render(last)}}
 if($('bus'))refresh();
 )JS";
 
@@ -326,49 +359,65 @@ static void handleRoot() {
   watchRefresh();   // Lectures demandées depuis la page : valeurs fraîches
 
   // Onglets (affichés par le navigateur : la page reste une seule requête)
-  h += F("<nav class=\"tabs\"><button data-t=\"etat\">Tableau de bord</button><button data-t=\"reg\">Registres</button>"
-         "<button data-t=\"cfg\">Configuration</button><button data-t=\"mnt\">Maintenance</button></nav>");
+  h += F("<nav class=\"tabs\"><button data-t=\"etat\">Accueil</button><button data-t=\"reg\">Registres</button>"
+         "<button data-t=\"diag\">Diagnostic</button><button data-t=\"cfg\">Réglages</button></nav>");
 
-  // État (les valeurs qui changent sont mises à jour en direct par la page)
-  h += F("<div class=\"tab\" id=\"t-etat\"><div class=\"grid\"><section class=\"card\"><h2>État</h2><table class=\"kv\">");
+  // Accueil : l'essentiel, mis à jour en direct
+  h += F("<div class=\"tab\" id=\"t-etat\"><div class=\"kpis\">"
+         "<div class=\"kpi\"><span>Requêtes / s</span><b id=\"k1\">&ndash;</b></div>"
+         "<div class=\"kpi\"><span>Équipements en ligne</span><b id=\"k2\">&ndash;</b></div>"
+         "<div class=\"kpi\"><span>Réussite</span><b id=\"k3\">&ndash;</b></div>"
+         "<div class=\"kpi\"><span>Signal Wi-Fi</span><b id=\"k4\">&ndash;</b></div>"
+         "<div class=\"kpi\"><span>En marche depuis</span><b id=\"k5\">&ndash;</b></div></div>"
+         "<div class=\"grid\"><section class=\"card g2\"><h2>Équipements RS485</h2>"
+         "<div id=\"bus\"><div class=\"empty\">Chargement&hellip;</div></div></section>"
+         "<section class=\"card\"><h2>Connexion</h2><table class=\"kv\">");
   if (netConnected()) {
-    tableRow(h, F("Wi-Fi"), "Connecté à " + htmlEscape(WiFi.SSID()));
-    tableRow(h, F("Adresse IP"), WiFi.localIP().toString() + (config.dhcp ? F(" (DHCP)") : F(" (statique)")));
-    tableRow(h, F("Signal"), String(WiFi.RSSI()) + F(" dBm"), "ri");
+    tableRow(h, F("Wi-Fi"), htmlEscape(WiFi.SSID()));
+    tableRow(h, F("Adresse IP"), WiFi.localIP().toString() + (config.dhcp ? F(" (DHCP)") : F(" (fixe)")));
   } else {
     tableRow(h, F("Wi-Fi"), config.ssid[0] ? "Non connecté (" + htmlEscape(config.ssid) + ")" : String(F("Aucun réseau configuré")));
   }
-  tableRow(h, F("AP de secours"), netApActive() ? String(netApName()) + " &ndash; " + netApIP().toString() : String(F("Inactif")));
-  tableRow(h, F("Modbus RTU"), String(config.baud) + " bauds, " + serialFormatName(config.serialFormat));
-  tableRow(h, F("Connexions Modbus TCP"), String(tcpClientCount()) + F(" / ") + TCP_MAX_CLIENTS, "cn");
+  if (netApActive()) tableRow(h, F("AP de secours"), String(netApName()) + " &ndash; " + netApIP().toString());
+  tableRow(h, F("Liaison RTU"), String(config.baud) + " bauds, " + serialFormatName(config.serialFormat));
+  tableRow(h, F("Clients Modbus TCP"), String(tcpClientCount()) + F(" / ") + TCP_MAX_CLIENTS, "cn");
+  tableRow(h, F("Firmware"), F("v" FW_VERSION));
+  h += F("</table></section></div></div>");
+  flush(h);
+
+  // Diagnostic : compteurs, système, détail par équipement, outils du bus
+  h += F("<div class=\"tab\" id=\"t-diag\"><div class=\"grid g2c\"><section class=\"card\"><h2>Trafic Modbus</h2><table class=\"kv\">");
   tableRow(h, F("Requêtes transmises"), String(stats.requests), "rq");
   tableRow(h, F("Réponses"), String(stats.responses), "rs");
-  tableRow(h, F("Timeouts RTU"), String(stats.timeouts), "to");
+  tableRow(h, F("Échecs (pas de réponse)"), String(stats.timeouts), "to");
+  tableRow(h, F("Lectures répétées (récupérées)"), String(stats.retries) + F(" (") + String(stats.recovered) + ')', "rp");
   tableRow(h, F("Refus (occupé)"), String(stats.busy), "bz");
   tableRow(h, F("Erreurs"), String(stats.errors), "er");
   tableRow(h, F("Diffusions"), String(stats.broadcasts), "bc");
   tableRow(h, F("File d'attente (max)"), String(queueLength()) + F(" (") + stats.queueMax + F(") / ") + QUEUE_SIZE, "qu");
+  tableRow(h, F("Connexions refusées"), String(stats.connRefused), "cr");
+  h += F("</table></section><section class=\"card\"><h2>Système</h2><table class=\"kv\">");
+  tableRow(h, F("Mémoire libre"), String(ESP.getFreeHeap()) + F(" octets"), "hp");
+  tableRow(h, F("Plus grand bloc libre"), String(ESP.getMaxFreeBlockSize()) + F(" octets"), "mb");
+  tableRow(h, F("Boucle la plus lente"), F("&hellip;"), "lp");
+  tableRow(h, F("Débordements série"), String(stats.serialOverflows), "ov");
   tableRow(h, F("En marche depuis"), uptimeStr(), "up");
   tableRow(h, F("Dernier démarrage"), bootInfo);
-  tableRow(h, F("Mémoire libre"), String(ESP.getFreeHeap()) + F(" octets"), "hp");
   tableRow(h, F("Firmware"), F("v" FW_VERSION " (" __DATE__ ")"));
-  h += F("</table></section>");
-  flush(h);
-
-  // Équipements RS485 (tableau rempli par la page)
-  h += F("<section class=\"card\"><h2>Équipements RS485</h2><div id=\"bus\"><div class=\"empty\">Chargement&hellip;</div></div>"
-         "<form class=\"line\" data-ajax method=\"post\" action=\"/busscan\">");
+  h += F("</table></section></div><section class=\"card\"><h2>Détail par équipement</h2>"
+         "<div id=\"devd\"><div class=\"empty\">Chargement&hellip;</div></div>"
+         "<h3 style=\"margin-top:18px\">Rechercher des équipements</h3><form class=\"line\" data-ajax method=\"post\" action=\"/busscan\">");
   tokenField(h);
-  h += F("<span>Rechercher de</span><input type=\"number\" name=\"from\" min=\"1\" max=\"247\" value=\"");
+  h += F("<span>Adresses de</span><input type=\"number\" name=\"from\" min=\"1\" max=\"247\" value=\"");
   h += scanFrom;
   h += F("\"><span>à</span><input type=\"number\" name=\"to\" min=\"1\" max=\"247\" value=\"");
   h += scanTo;
   h += F("\"><button>Rechercher</button></form>"
-         "<div class=\"hint\">Lit le registre 0 à chaque adresse, sans rien modifier. Environ 1&nbsp;s par adresse sans équipement&nbsp;; "
-         "les clients Modbus TCP restent servis entre deux interrogations. Un équipement qui répond par une exception est bien présent.</div>"
+         "<div class=\"hint\">Lit le registre 0 à chaque adresse, sans rien modifier (environ 1&nbsp;s par adresse sans équipement). "
+         "Les clients Modbus TCP restent servis pendant la recherche.</div>"
          "<form class=\"line\" data-ajax method=\"post\" action=\"/busclear\">");
   tokenField(h);
-  h += F("<button>Effacer la liste</button></form></section></div></div>");
+  h += F("<button>Effacer les statistiques et les registres</button></form></section></div>");
 
   // Registres (remplis par la page) et lecture à la demande
   if (!readSlave)
@@ -378,7 +427,11 @@ static void handleRoot() {
   uint16_t firstReg = 0;
   for (uint16_t i = 0; i < regCount; i++)
     if (regs[i].slave == slave && regs[i].fn == 3) { firstReg = regs[i].addr; break; }
-  h += F("<div class=\"tab\" id=\"t-reg\"><section class=\"card\" style=\"margin-bottom:16px\"><h2>Registres</h2><div id=\"regs\"><div class=\"empty\">Chargement&hellip;</div></div>"
+  h += F("<div class=\"tab\" id=\"t-reg\"><section class=\"card\" style=\"margin-bottom:16px\"><h2>Registres</h2>"
+         "<div class=\"bar\"><div id=\"chips\" class=\"chips\"></div><label class=\"fm\">Paires de registres "
+         "<select id=\"fm\"><option value=\"f\">Float32</option><option value=\"fr\">Float32, mots inversés</option>"
+         "<option value=\"u\">Entier 32 bits</option><option value=\"s\">Entier 32 bits signé</option></select></label></div>"
+         "<div id=\"regs\"><div class=\"empty\">Chargement&hellip;</div></div>"
          "<h3 style=\"margin-top:18px\">Lire des registres</h3><form class=\"line\" data-ajax method=\"post\" action=\"/regwatch\">");
   tokenField(h);
   h += F("<span>Équipement</span><input type=\"number\" name=\"slave\" min=\"1\" max=\"247\" value=\"");
@@ -450,9 +503,8 @@ static void handleRoot() {
          "<div class=\"hint\">8 caractères minimum. Sert pour l'AP de secours (<b>");
   h += netApName();
   h += F("</b>) et pour cette page depuis le réseau local (utilisateur <b>admin</b>).</div></section>"
-         "<div class=\"wide\"><button class=\"primary\">Enregistrer et redémarrer</button></div></form></div>");
+         "<div class=\"wide\"><button class=\"primary\">Enregistrer et redémarrer</button></div></form>");
 
-  h += F("<div class=\"tab\" id=\"t-mnt\">");
   otaAndMaintenance(h);
   h += F("</div>");
   pageFooter(h);
@@ -500,8 +552,9 @@ static void handleData() {
   h += ESP.getFreeHeap();
   h += F(",\"mb\":");
   h += ESP.getMaxFreeBlockSize();
-  const uint32_t st[] = {stats.requests, stats.responses, stats.timeouts, stats.busy, stats.errors, stats.broadcasts,
-                         queueLength(), stats.queueMax, tcpClientCount(), TCP_MAX_CLIENTS, QUEUE_SIZE};
+  const uint64_t st[] = {stats.requests, stats.responses, stats.timeouts, stats.busy, stats.errors, stats.broadcasts,
+                         queueLength(), stats.queueMax, tcpClientCount(), TCP_MAX_CLIENTS, QUEUE_SIZE,
+                         stats.loopMaxUs, stats.serialOverflows, stats.retries, stats.recovered, stats.connRefused};
   h += F(",\"st\":[");
   for (size_t i = 0; i < sizeof(st) / sizeof(st[0]); i++) { if (i) h += ','; h += st[i]; }
   h += F("],\"sc\":[");
@@ -539,7 +592,9 @@ static void handleData() {
     h += ',';
     h += s->timeouts;       h += ',';
     h += s->garbled;        h += ',';
-    h += s->maxGapOkUs;
+    h += s->maxGapOkUs;     h += ',';
+    h += s->retries;        h += ',';
+    h += s->recovered;
     h += ']';
   }
 
@@ -566,8 +621,12 @@ static void handleData() {
     return;
   }
 
-  // Registres : la table est déjà triée, on regroupe les adresses consécutives
+  // Registres : la table est déjà triée, on regroupe les adresses consécutives.
+  // s=N : seulement l'équipement N (la page n'affiche qu'un équipement à la fois s'il y en a plusieurs)
+  const long only = server.arg("s").toInt();
+  String withRegsList;             // Équipements ayant des registres mémorisés (pour le sélecteur)
   h += F("],\"reg\":[");
+  first = true;
   for (uint16_t i = 0; i < regCount;) {
     uint16_t j = i;
     uint16_t age = regAge(regs[i]);
@@ -576,7 +635,13 @@ static void handleData() {
       j++;
       age = max(age, regAge(regs[j]));
     }
-    if (i) h += ',';
+    if (!i || regs[i].slave != regs[i - 1].slave) {
+      if (withRegsList.length()) withRegsList += ',';
+      withRegsList += regs[i].slave;
+    }
+    if (only > 0 && regs[i].slave != only) { i = j + 1; continue; }
+    if (!first) h += ',';
+    first = false;
     h += '[';
     h += regs[i].slave; h += ',';
     h += regs[i].fn;    h += ',';
@@ -589,6 +654,8 @@ static void handleData() {
     i = j + 1;
   }
 
+  h += F("],\"rd\":[");
+  h += withRegsList;
   h += F("],\"w\":[");
   first = true;
   for (uint8_t i = 0; i < WATCH_MAX; i++) {
@@ -696,7 +763,8 @@ static void handleRegWatch() {
 
 static void handleRegDel() {
   if (!checkAuth() || !checkToken()) return;
-  watchRemove(server.arg("i").toInt());
+  const long i = server.arg("i").toInt();
+  if (i >= 0 && i < WATCH_MAX) watchRemove(i);
   actionDone();
 }
 
@@ -757,7 +825,7 @@ static void handleUpdateUpload() {
       } else if (server.arg("t") != token) {
         updateError = F("Page expirée, rechargez-la et recommencez");
       } else {
-        Serial.printf("OTA : réception de %s\r\n", up.filename.c_str());
+        Serial.printf_P(PSTR("OTA : réception de %s\r\n"), up.filename.c_str());
         // Toute la place libre (alignée sur un secteur) : la taille exacte est vérifiée par Update.end()
         uint32_t maxSize = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
         if (!Update.begin(maxSize, U_FLASH)) updateError = Update.getErrorString();
@@ -771,7 +839,7 @@ static void handleUpdateUpload() {
 
     case UPLOAD_FILE_END:
       if (!updateError.length()) {
-        if (Update.end(true)) Serial.printf("OTA : %u octets écrits\r\n", up.totalSize);
+        if (Update.end(true)) Serial.printf_P(PSTR("OTA : %u octets écrits\r\n"), up.totalSize);
         else updateError = Update.getErrorString();
       }
       break;
@@ -791,7 +859,7 @@ static void handleUpdateDone() {
   } else {
     if (!updateStarted) updateError = F("Aucun fichier reçu");
     if (updateError.length()) {
-      Serial.printf("OTA : échec (%s)\r\n", updateError.c_str());
+      Serial.printf_P(PSTR("OTA : échec (%s)\r\n"), updateError.c_str());
       if (Update.isRunning()) Update.end();
       sendMessagePage("Échec de la mise à jour&nbsp;: " + htmlEscape(updateError) + ". L'ancien firmware est conservé.", false);
     } else {

@@ -54,13 +54,15 @@ class Gateway:
         g = lambda p: (re.search(p, h) or [None, None])[1]
         info = {k: g(p) for k, p in {
             "token": r'name="t" value="([0-9a-f]+)"', "tag": r's\.css\?v=(\w+)',
-            "rtu": r'Modbus RTU</td><td[^>]*>([^<]+)', "wifi": r'Wi-Fi</td><td[^>]*>([^<]+)',
+            "rtu": r'(?:Modbus|Liaison) RTU</td><td[^>]*>([^<]+)', "wifi": r'Wi-Fi</td><td[^>]*>([^<]+)',
             "ip": r'Adresse IP</td><td[^>]*>([^<]+)', "uptime": r'En marche depuis</td><td[^>]*>([^<]+)',
             "firmware": r'Firmware</td><td[^>]*>([^<]+)'}.items()}
         info["form"] = {k: g(r'name="%s"[^>]*?value="([^"]*)"' % k) for k in ("ssid", "ip", "gw", "mask", "dns")}
         info["dhcp"] = "1" if re.search(r'name="dhcp" value="1" checked', h) else "0"
+        # Libellés de la page (entre parenthèses : libellé des versions avant 0.9.0)
+        labels = {"Timeouts RTU": r"(?:Timeouts RTU|Échecs \(pas de réponse\))"}
         for k in ["Requêtes transmises", "Réponses", "Timeouts RTU", "Refus (occupé)", "Erreurs", "Diffusions", "Mémoire libre"]:
-            v = g(re.escape(k) + r"</td><td[^>]*>(\d+)")
+            v = g(labels.get(k, re.escape(k)) + r"</td><td[^>]*>(\d+)")
             info[k] = int(v) if v is not None else None
         info["html"] = h
         return info

@@ -67,8 +67,9 @@ static void bootGuard() {
   else strlcpy(bootInfo, what, sizeof(bootInfo));
   rtcWrite(r.crashes, RC_NONE);
 
-  Serial.printf("Démarrage : %s", bootInfo);
-  Serial.println(safeMode ? " -> MODE SANS ÉCHEC (Modbus désactivé)" : "");
+  Serial.printf_P(PSTR("Démarrage : %s"), bootInfo);
+  if (safeMode) Serial.print(F(" -> MODE SANS ÉCHEC (Modbus désactivé)"));
+  Serial.println();
 }
 
 // ---------- Filet de sécurité mémoire ----------
@@ -89,7 +90,7 @@ static void memoryGuard() {
   if (ESP.getMaxFreeBlockSize() >= LOW_BLOCK) { low = false; return; }
   if (!low) { low = true; lowSince = t; return; }
   if (t - lowSince >= LOW_FOR) {
-    Serial.println("Mémoire insuffisante depuis 5 min : redémarrage");
+    Serial.println(F("Mémoire insuffisante depuis 5 min : redémarrage"));
     rtcWrite(0, RC_LOW_MEMORY);
     delay(100);
     ESP.restart();
@@ -99,11 +100,11 @@ static void memoryGuard() {
 void setup() {
   Serial.begin(115200);
   Serial.println();
-  Serial.println("Passerelle Modbus v" FW_VERSION " (" __DATE__ " " __TIME__ ")");
+  Serial.println(F("Passerelle Modbus v" FW_VERSION " (" __DATE__ " " __TIME__ ")"));
   bootGuard();
 
   if (!configLoad()) {
-    Serial.println("Pas de configuration en flash : valeurs par défaut");
+    Serial.println(F("Pas de configuration en flash : valeurs par défaut"));
   }
 
   netBegin();                      // Wi-Fi + AP de secours
