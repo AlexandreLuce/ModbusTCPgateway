@@ -21,6 +21,9 @@ RegValue     regs[REG_SLOTS] = {};
 uint16_t     regCount = 0;
 Watch        watches[WATCH_MAX] = {};
 
+static GarbledEvent garbledLog[GARBLED_LOG];   // Dernières réponses abîmées (diagnostic)
+static uint8_t garbledHead = 0, garbledCount = 0;
+
 static SoftwareSerial S;
 static ModbusRTU rtu;
 
@@ -248,6 +251,7 @@ static Watch* watchFind(uint8_t slave, uint8_t fn, uint16_t start, uint16_t coun
 
 void busStatsClear() {
   memset(slaves, 0, sizeof(slaves));
+  garbledHead = garbledCount = 0;
   memset(regs, 0, sizeof(regs));
   regCount = 0;
 }
@@ -291,6 +295,33 @@ static struct {
   bool     gotBytes;   // Des octets sont arrivés sur le bus pendant l'attente de la réponse
 } pend;
 
+// Réception pendant l'attente d'une réponse (diagnostic). Le silence entre deux octets n'est compté que si
+// la boucle a tourné sans interruption longue pendant ce temps (sinon c'est la boucle qui a été lente).
+static struct {
+  uint16_t lastAvail;     // Octets dans le tampon série au dernier passage
+  uint32_t lastArrival;   // micros() de la dernière arrivée d'octets
+  uint32_t maxLoopUs;     // Plus long intervalle entre deux passages depuis la dernière arrivée
+  uint16_t bytes;
+  uint8_t  chunks;
+  uint32_t maxGapUs;
+} rx;
+static uint32_t prevLoopUs = 0;
+
+const GarbledEvent* garbledEvent(uint8_t i) {
+  if (i >= garbledCount) return nullptr;
+  return &garbledLog[(garbledHead + GARBLED_LOG - 1 - i) % GARBLED_LOG];
+}
+
+// Longueur d'une réponse normale (adresse + PDU + CRC)
+static uint16_t expectedLength(uint8_t fn, uint16_t count) {
+  switch (fn) {
+    case 1: case 2: return 5 + (count + 7) / 8;
+    case 3: case 4: return 5 + 2 * count;
+    case 5: case 6: case 15: case 16: return 8;
+    default: return 0;
+  }
+}
+
 // Silence après une diffusion. Par différence de temps : l'ancienne comparaison
 // (int32_t)(millis() - busFreeAt) < 0 bloquait le bus au bout de 24,8 jours sans diffusion.
 static bool     busQuiet = false;
@@ -307,6 +338,8 @@ static bool rtuSend(uint8_t unit, uint8_t* pdu, uint8_t len, uint8_t origin) {
   pend.sentAt = nowMs();
   pend.gotBytes = false;
   pend.active = true;
+  rx = {};
+  rx.lastAvail = S.available();   // Octets parasites déjà présents : pas comptés
   if (!rtu.rawRequest(unit, pdu, len, cbRtuTrans)) {
     pend.active = false;
     return false;
@@ -327,6 +360,12 @@ static bool cbRtuTrans(Modbus::ResultCode event, uint16_t, void*) {
     s->timeouts++;
     if (pend.gotBytes) s->garbled++;
     s->lastResult = result;
+  }
+  if (pend.gotBytes) {
+    garbledLog[garbledHead] = {uptimeSec(), pend.unit, pend.fn, pend.start, pend.count,
+                               expectedLength(pend.fn, pend.count), rx.bytes, rx.chunks, rx.maxGapUs};
+    garbledHead = (garbledHead + 1) % GARBLED_LOG;
+    if (garbledCount < GARBLED_LOG) garbledCount++;
   }
   if (pend.origin == FROM_WATCH)
     if (Watch* w = watchFind(pend.unit, pend.fn, pend.start, pend.count)) w->lastResult = result;
@@ -354,6 +393,7 @@ static Modbus::ResultCode cbRtuRaw(uint8_t* data, uint8_t len, void* custom) {
   s->responses++;
   s->lastSeen = s->lastUsed = uptimeSec();
   s->lastRttMs = (uint16_t)min<uint32_t>(nowMs() - pend.sentAt, 65535);
+  if (rx.maxGapUs > s->maxGapOkUs) s->maxGapOkUs = (uint16_t)min<uint32_t>(rx.maxGapUs, 65535);
   if (data[0] & 0x80) {
     s->exceptions++;
     s->lastResult = SR_EXCEPTION;
@@ -479,8 +519,27 @@ static void regAgeCap() {
 
 void gatewayLoop() {
   // Avant rtu.task() : les octets reçus restent dans le tampon série jusqu'à la fin de la trame
-  if (pend.active && S.available()) pend.gotBytes = true;
+  const uint32_t us = micros();
+  const bool watching = pend.active;
+  if (watching) {
+    if (us - prevLoopUs > rx.maxLoopUs) rx.maxLoopUs = us - prevLoopUs;
+    const int a = S.available();
+    if (a > rx.lastAvail) {
+      if (rx.bytes && rx.maxLoopUs < 1500 && us - rx.lastArrival > rx.maxGapUs) rx.maxGapUs = us - rx.lastArrival;
+      rx.bytes += a - rx.lastAvail;
+      rx.lastAvail = a;
+      rx.lastArrival = us;
+      rx.maxLoopUs = 0;
+      pend.gotBytes = true;
+    }
+  }
+  prevLoopUs = us;
   rtu.task();       // Réponse RTU -> client TCP au plus tôt
+  if (watching) {   // Octets retirés du tampon par la bibliothèque : un bloc traité comme une trame
+    const int a = S.available();
+    if (a < rx.lastAvail) rx.chunks++;
+    rx.lastAvail = a;
+  }
   tcpAccept();
   tcpPoll();
   regAgeCap();

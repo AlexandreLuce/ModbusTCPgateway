@@ -130,6 +130,12 @@ if(scanning)h+='<div class="msg ok">Recherche en cours : adresse '+d.sc[1]+' (de
 h+=d.dev.length?'<table class="num"><tr><th>Adresse</th><th>État</th><th>Réponses</th><th title="Pas de réponse valide avant le délai, dont réponses abîmées (octets reçus, CRC faux)">Sans réponse</th><th>Temps</th><th>Vu il y a</th></tr>'+d.dev.map(v=>
 '<tr><td><b>'+v[0]+'</b></td><td>'+badge(v[1],v[2])+'</td><td>'+v[3]+'/'+v[4]+'</td><td>'+(v[7]?v[7]+' <span class="neg">('+(v[4]?(100*v[7]/v[4]).toFixed(2):0)+' %, dont '+v[8]+' abîmée'+(v[8]>1?'s':'')+')</span>':'0')+'</td><td>'+(v[3]?v[5]+' ms':'–')+'</td><td>'+ago(v[6])+'</td></tr>').join('')+'</table>'
 :'<div class="empty">Aucun équipement pour l\'instant. Ils apparaissent dès qu\'un client Modbus les interroge, ou avec la recherche ci-dessous.</div>';
+if(d.ga&&d.ga.length){const ms=u=>(u/1000).toFixed(1)+' ms';
+h+='<h3 style="margin-top:18px">Dernières réponses abîmées (diagnostic)</h3><div class="hint" style="margin:0 0 6px">'+
+d.dev.filter(v=>v[9]).map(v=>'Équipement '+v[0]+' : plus long silence dans une réponse valide '+ms(v[9])).join(' · ')+
+'</div><table class="num mono"><tr><th>Il y a</th><th>Éq.</th><th>Requête</th><th>Octets reçus / attendus</th><th>Morceaux</th><th>Plus long silence</th></tr>'+
+d.ga.map(g=>'<tr><td>'+ago(g[0])+'</td><td>'+g[1]+'</td><td>'+(FN[g[2]]||'Fonction '+g[2])+' '+g[3]+(g[4]>1?' – '+(g[3]+g[4]-1):'')+'</td><td>'+g[6]+' / '+(g[5]||'?')+'</td><td>'+g[7]+'</td><td>'+(g[8]?ms(g[8]):'–')+'</td></tr>').join('')+'</table>'+
+'<div class="hint">2 morceaux ou plus : l\'équipement a marqué une pause au milieu de sa réponse et la trame a été coupée. 1 morceau de la bonne longueur : octets altérés (parasites, câblage, réception).</div>'}
 $('bus').innerHTML=h;
 if(!d.reg)return;
 const by={};d.reg.forEach(r=>(by[r[0]]=by[r[0]]||[]).push(r));
@@ -532,7 +538,25 @@ static void handleData() {
     else h += F("-1");
     h += ',';
     h += s->timeouts;       h += ',';
-    h += s->garbled;
+    h += s->garbled;        h += ',';
+    h += s->maxGapOkUs;
+    h += ']';
+  }
+
+  // Diagnostic : dernières réponses abîmées, la plus récente d'abord
+  h += F("],\"ga\":[");
+  for (uint8_t i = 0; const GarbledEvent* g = garbledEvent(i); i++) {
+    if (i) h += ',';
+    h += '[';
+    h += now - g->at;   h += ',';
+    h += g->slave;      h += ',';
+    h += g->fn;         h += ',';
+    h += g->start;      h += ',';
+    h += g->count;      h += ',';
+    h += g->expected;   h += ',';
+    h += g->received;   h += ',';
+    h += g->chunks;     h += ',';
+    h += g->maxGapUs;
     h += ']';
   }
 

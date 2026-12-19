@@ -5,7 +5,7 @@
 #include "clock.h"
 
 // Version du firmware, affichée sur la page web (à incrémenter à chaque mise à jour)
-#define FW_VERSION "0.8.2"
+#define FW_VERSION "0.8.3"
 
 // ---------- Dimensionnement (prévu pour 2 équipements sur le bus) ----------
 
@@ -59,11 +59,32 @@ struct SlaveStats {
   uint32_t exceptions;     // Réponses en exception (l'équipement répond mais refuse la requête)
   uint32_t timeouts;       // Pas de réponse valide avant le délai (abîmées comprises)
   uint32_t garbled;        // Dont : des octets reçus, mais aucune trame valide (réponse abîmée)
+  uint16_t maxGapOkUs;     // Plus long silence entre deux octets dans une réponse valide (µs, diagnostic)
   uint32_t lastSeen;       // uptimeSec() de la dernière réponse
   uint32_t lastUsed;       // uptimeSec() de la dernière activité (le plus ancien est remplacé si la table est pleine)
 };
 
 extern SlaveStats slaves[MAX_SLAVES];
+
+// ---------- Diagnostic des réponses abîmées ----------
+// Pour chacune des dernières réponses abîmées : la requête, ce qui est arrivé sur le bus et comment.
+// "Morceaux" : nombre de blocs que la bibliothèque a traités comme des trames séparées (elle considère
+// une trame finie après 3,5 caractères de silence, ~4 ms à 9600 bauds) : 2 ou plus = trame coupée par
+// une pause de l'équipement ; 1 morceau de la bonne longueur = octets altérés (parasites, réception série).
+
+#define GARBLED_LOG 8
+
+struct GarbledEvent {
+  uint32_t at;         // uptimeSec()
+  uint8_t  slave, fn;
+  uint16_t start, count;
+  uint16_t expected;   // Octets attendus (adresse + PDU + CRC) pour une réponse normale
+  uint16_t received;   // Octets reçus pendant l'attente
+  uint8_t  chunks;     // Blocs traités séparément par la bibliothèque
+  uint32_t maxGapUs;   // Plus long silence observé entre deux octets
+};
+
+const GarbledEvent* garbledEvent(uint8_t i);   // i = 0 : la plus récente ; nullptr au-delà
 
 // Recherche des équipements : lecture du registre 0 à chaque adresse de la plage
 struct BusScan {
